@@ -14,12 +14,16 @@ import (
 var (
 	headOnly bool
 	doPush   bool
+	doForce  bool
 )
 
 var Cmd = &cobra.Command{
 	Use:   "git-sign",
 	Short: "Sign unpushed commits authored by you that are not yet signed",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if doForce && !doPush {
+			return errors.New("--force only takes effect together with --push")
+		}
 		if headOnly {
 			return runHead()
 		}
@@ -27,7 +31,7 @@ var Cmd = &cobra.Command{
 			return err
 		}
 		if doPush {
-			return push()
+			return push(doForce)
 		}
 		return nil
 	},
@@ -37,13 +41,18 @@ func init() {
 	Cmd.Flags().BoolVar(&headOnly, "head-only", false, "sign HEAD only if it is unsigned and authored by you (used internally by rebase --exec)")
 	_ = Cmd.Flags().MarkHidden("head-only")
 	Cmd.Flags().BoolVar(&doPush, "push", false, "run `git push origin HEAD` after signing succeeds")
+	Cmd.Flags().BoolVarP(&doForce, "force", "f", false, "pass --force to the push run by --push")
 }
 
 // push mirrors `git push origin HEAD`: the current branch always goes to the
 // same-named branch on origin, regardless of push.default or where the
 // branch's upstream happens to point.
-func push() error {
-	pushCmd := exec.Command("git", "push", "origin", "HEAD")
+func push(force bool) error {
+	args := []string{"push"}
+	if force {
+		args = append(args, "--force")
+	}
+	pushCmd := exec.Command("git", append(args, "origin", "HEAD")...)
 	pushCmd.Stdin = os.Stdin
 	pushCmd.Stdout = os.Stdout
 	pushCmd.Stderr = os.Stderr

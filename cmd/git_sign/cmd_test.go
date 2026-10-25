@@ -282,7 +282,7 @@ func TestRunThenPushUpdatesRemote(t *testing.T) {
 	if err := run(); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if err := push(); err != nil {
+	if err := push(false); err != nil {
 		t.Fatalf("push: %v", err)
 	}
 
@@ -302,7 +302,7 @@ func TestPushIgnoresPushDefault(t *testing.T) {
 	if err := run(); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if err := push(); err != nil {
+	if err := push(false); err != nil {
 		t.Fatalf("push: %v", err)
 	}
 
@@ -487,4 +487,36 @@ func TestRunRebaseSetsCommitterDateToAuthorDate(t *testing.T) {
 		t.Errorf("unpushed log = %v", got)
 	}
 	assertNotMidRebase(t, repo)
+}
+
+// A history that diverges from origin (e.g. re-signed after an earlier push)
+// is rejected by a plain push and only goes through with force.
+func TestPushForceOverwritesDivergedRemote(t *testing.T) {
+	repo := setupRepo(t)
+	origin := filepath.Join(filepath.Dir(repo), "origin.git")
+	commit(t, repo, "pushed")
+	git(t, repo, "push", "origin", "main")
+	git(t, repo, "commit", "--amend", "-m", "rewritten")
+
+	if err := push(false); err == nil {
+		t.Fatal("non-force push of a diverged history succeeded")
+	}
+	if err := push(true); err != nil {
+		t.Fatalf("push(true): %v", err)
+	}
+
+	if local, remote := revParse(t, repo, "HEAD"), revParse(t, origin, "main"); local != remote {
+		t.Errorf("remote main = %s, want %s", remote, local)
+	}
+}
+
+func TestForceWithoutPushIsRejected(t *testing.T) {
+	setupRepo(t)
+	t.Cleanup(func() { doPush, doForce = false, false })
+	Cmd.SetArgs([]string{"-f"})
+	Cmd.SilenceUsage = true
+
+	if err := Cmd.Execute(); err == nil {
+		t.Fatal("-f without --push succeeded")
+	}
 }
