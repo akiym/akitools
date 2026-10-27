@@ -30,7 +30,7 @@ var Cmd = &cobra.Command{
 
 const (
 	gistDigest     = ".gistdigest"
-	opGistTokenRef = "op://Personal/gist/token"
+	opGistTokenRef = "op://Personal/akitools.gist/token"
 )
 
 var re = regexp.MustCompile(`/(\w+)$`)
