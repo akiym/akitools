@@ -33,7 +33,10 @@ const (
 	opGistTokenRef = "op://Personal/akitools.gist/token"
 )
 
-var re = regexp.MustCompile(`/(\w+)$`)
+var (
+	re            = regexp.MustCompile(`/(\w+)$`)
+	digestPattern = regexp.MustCompile(`^[0-9a-f]+$`)
+)
 
 func run(filenames []string) error {
 	token, err := readToken()
@@ -47,6 +50,9 @@ func run(filenames []string) error {
 	switch {
 	case err == nil:
 		digest := strings.TrimSpace(string(b))
+		if !digestPattern.MatchString(digest) {
+			return fmt.Errorf("invalid gist id in %s: %q", gistDigest, digest)
+		}
 		if err := updateGist(env, digest, filenames); err != nil {
 			return err
 		}
