@@ -1,34 +1,14 @@
 package git_sign
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
-
-// run() re-executes this binary via `git rebase --exec '<executable> git-sign
-// --head-only'`. When invoked that way, act as the CLI instead of running the
-// test suite again.
-func TestMain(m *testing.M) {
-	if len(os.Args) >= 2 && os.Args[1] == "git-sign" {
-		var err error
-		if slices.Contains(os.Args[2:], "--head-only") {
-			err = runHead()
-		} else {
-			err = run()
-		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
 
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -145,15 +125,6 @@ func unpushedLog(t *testing.T, repo string) []string {
 	return strings.Split(out, "\n")
 }
 
-func assertNotMidRebase(t *testing.T, repo string) {
-	t.Helper()
-	for _, d := range []string{"rebase-merge", "rebase-apply"} {
-		if _, err := os.Stat(filepath.Join(repo, ".git", d)); err == nil {
-			t.Errorf("repository left in rebase state: .git/%s exists", d)
-		}
-	}
-}
-
 func TestRunNoUnpushedCommits(t *testing.T) {
 	repo := setupRepo(t)
 	head := revParse(t, repo, "HEAD")
@@ -165,10 +136,9 @@ func TestRunNoUnpushedCommits(t *testing.T) {
 	if got := revParse(t, repo, "HEAD"); got != head {
 		t.Errorf("HEAD changed: %s -> %s", head, got)
 	}
-	assertNotMidRebase(t, repo)
 }
 
-func TestRunSignsHeadByAmend(t *testing.T) {
+func TestRunSignsHead(t *testing.T) {
 	repo := setupRepo(t)
 	base := revParse(t, repo, "HEAD")
 	commit(t, repo, "unsigned head")
@@ -184,10 +154,9 @@ func TestRunSignsHeadByAmend(t *testing.T) {
 	if got := revParse(t, repo, "HEAD^"); got != base {
 		t.Errorf("parent commit rewritten: %s -> %s", base, got)
 	}
-	assertNotMidRebase(t, repo)
 }
 
-func TestRunSignsMultipleViaRebase(t *testing.T) {
+func TestRunSignsMultiple(t *testing.T) {
 	repo := setupRepo(t)
 	base := revParse(t, repo, "HEAD")
 	commit(t, repo, "first")
@@ -205,7 +174,6 @@ func TestRunSignsMultipleViaRebase(t *testing.T) {
 	if got := revParse(t, repo, "HEAD~3"); got != base {
 		t.Errorf("pushed base rewritten: %s -> %s", base, got)
 	}
-	assertNotMidRebase(t, repo)
 }
 
 func TestRunSkipsOtherAuthors(t *testing.T) {
@@ -225,10 +193,9 @@ func TestRunSkipsOtherAuthors(t *testing.T) {
 	if got := git(t, repo, "log", "-1", "--format=%an <%ae>", "HEAD^"); got != "Other <other@example.com>" {
 		t.Errorf("author of other's commit changed: %s", got)
 	}
-	assertNotMidRebase(t, repo)
 }
 
-func TestRunSkipsAlreadySignedAndAmendsHead(t *testing.T) {
+func TestRunSkipsAlreadySignedBelowUnsignedHead(t *testing.T) {
 	repo := setupRepo(t)
 	signedCommit(t, repo, "already signed")
 	signedHash := revParse(t, repo, "HEAD")
@@ -246,31 +213,24 @@ func TestRunSkipsAlreadySignedAndAmendsHead(t *testing.T) {
 	if got := revParse(t, repo, "HEAD^"); got != signedHash {
 		t.Errorf("already-signed commit rewritten: %s -> %s", signedHash, got)
 	}
-	assertNotMidRebase(t, repo)
 }
 
-// If signing fails while the rebase is replaying commits (e.g. the signing
-// key is unusable), git stops at the failed --exec step; run() must abort the
-// rebase and restore the original state instead of leaving the repository
-// mid-rebase.
-func TestRunAbortsRebaseWhenSigningFails(t *testing.T) {
+// Commits are re-created one by one before the branch moves, so a signing
+// failure partway through (e.g. the signing key is unusable) must leave the
+// branch where it was.
+func TestRunLeavesBranchAloneWhenSigningFails(t *testing.T) {
 	repo := setupRepo(t)
 	commit(t, repo, "first")
 	commit(t, repo, "second")
 	head := revParse(t, repo, "HEAD")
 	git(t, repo, "config", "--global", "user.signingkey", filepath.Join(repo, "no-such-key"))
 
-	err := run()
-	if err == nil {
+	if err := run(); err == nil {
 		t.Fatal("run succeeded despite broken signing key")
 	}
-	if !strings.Contains(err.Error(), "rebase aborted") {
-		t.Errorf("error does not mention the abort: %v", err)
-	}
 
-	assertNotMidRebase(t, repo)
 	if got := revParse(t, repo, "HEAD"); got != head {
-		t.Errorf("HEAD not restored: %s -> %s", head, got)
+		t.Errorf("HEAD moved: %s -> %s", head, got)
 	}
 }
 
@@ -311,20 +271,6 @@ func TestPushIgnoresPushDefault(t *testing.T) {
 	}
 }
 
-func TestRunHeadOnlySkipsForeignCommit(t *testing.T) {
-	repo := setupRepo(t)
-	commit(t, repo, "theirs", "user.name=Other", "user.email=other@example.com")
-	head := revParse(t, repo, "HEAD")
-
-	if err := runHead(); err != nil {
-		t.Fatalf("runHead: %v", err)
-	}
-
-	if got := revParse(t, repo, "HEAD"); got != head {
-		t.Errorf("HEAD changed: %s -> %s", head, got)
-	}
-}
-
 // A brand-new repository that has `git remote add origin` but has never
 // pushed has no upstream and no remote-tracking refs, so every commit is
 // unpushed and must be signed.
@@ -346,7 +292,6 @@ func TestRunSignsAllCommitsInRepoWithoutUpstream(t *testing.T) {
 	if got := strings.Split(git(t, repo, "log", "--reverse", "--format=%G? %s"), "\n"); !slices.Equal(got, want) {
 		t.Errorf("log = %v, want %v", got, want)
 	}
-	assertNotMidRebase(t, repo)
 }
 
 // A local branch created off a pushed branch without an upstream must only
@@ -374,13 +319,12 @@ func TestRunWithoutUpstreamStopsAtRemoteTrackingRefs(t *testing.T) {
 	if got := git(t, repo, "log", "-1", "--format=%G?", "HEAD^"); got != "N" {
 		t.Errorf("pushed commit signed: status %q", got)
 	}
-	assertNotMidRebase(t, repo)
 }
 
-// `git commit --amend` refuses to produce an empty commit unless told
-// otherwise, so signing an intentionally empty commit (typically the root
-// `init` commit of a fresh repository) must still succeed.
-func TestRunSignsEmptyRootCommitViaRebase(t *testing.T) {
+// An intentionally empty commit (typically the root `init` commit of a fresh
+// repository) has no parent to fall back on and no change of its own, and must
+// still be signed.
+func TestRunSignsEmptyRootCommit(t *testing.T) {
 	tmp, origin := setupEnv(t)
 	repo := filepath.Join(tmp, "repo")
 	git(t, tmp, "init", repo)
@@ -397,10 +341,9 @@ func TestRunSignsEmptyRootCommitViaRebase(t *testing.T) {
 	if got := strings.Split(git(t, repo, "log", "--reverse", "--format=%G? %s"), "\n"); !slices.Equal(got, want) {
 		t.Errorf("log = %v, want %v", got, want)
 	}
-	assertNotMidRebase(t, repo)
 }
 
-func TestRunSignsEmptyHeadByAmend(t *testing.T) {
+func TestRunSignsEmptyHead(t *testing.T) {
 	repo := setupRepo(t)
 	git(t, repo, "commit", "--allow-empty", "-m", "empty head")
 
@@ -412,7 +355,6 @@ func TestRunSignsEmptyHeadByAmend(t *testing.T) {
 	if got := unpushedLog(t, repo); !slices.Equal(got, want) {
 		t.Errorf("unpushed log = %v, want %v", got, want)
 	}
-	assertNotMidRebase(t, repo)
 }
 
 // datedCommit sets the dates only on the commit process: exporting them via
@@ -445,7 +387,7 @@ func unpushedDates(t *testing.T, repo string) []string {
 
 // Signing must not touch the committer date, so a HEAD whose committer date
 // already differs from its author date (e.g. amended earlier) keeps it as is.
-func TestRunAmendPreservesCommitterDate(t *testing.T) {
+func TestRunPreservesCommitterDateOfHead(t *testing.T) {
 	repo := setupRepo(t)
 	datedCommit(t, repo, "head", "2020-01-01T00:00:00Z", "2020-01-02T00:00:00Z")
 
@@ -460,33 +402,6 @@ func TestRunAmendPreservesCommitterDate(t *testing.T) {
 	if got := unpushedLog(t, repo); !slices.Equal(got, []string{"G head"}) {
 		t.Errorf("unpushed log = %v", got)
 	}
-}
-
-// The rebase rewrites every commit after the earliest one to sign, including
-// ones it does not sign, so all of them get their committer date pinned to
-// the author date instead of the time of signing.
-func TestRunRebaseSetsCommitterDateToAuthorDate(t *testing.T) {
-	repo := setupRepo(t)
-	datedCommit(t, repo, "first", "2020-01-01T00:00:00Z", "2020-01-11T00:00:00Z")
-	datedCommit(t, repo, "theirs", "2020-01-02T00:00:00Z", "2020-01-12T00:00:00Z", "user.name=Other", "user.email=other@example.com")
-	datedCommit(t, repo, "second", "2020-01-03T00:00:00Z", "2020-01-13T00:00:00Z")
-
-	if err := run(); err != nil {
-		t.Fatalf("run: %v", err)
-	}
-
-	want := []string{
-		"first 2020-01-01T00:00:00Z 2020-01-01T00:00:00Z",
-		"theirs 2020-01-02T00:00:00Z 2020-01-02T00:00:00Z",
-		"second 2020-01-03T00:00:00Z 2020-01-03T00:00:00Z",
-	}
-	if got := unpushedDates(t, repo); !slices.Equal(got, want) {
-		t.Errorf("dates = %v, want %v", got, want)
-	}
-	if got := unpushedLog(t, repo); !slices.Equal(got, []string{"G first", "N theirs", "G second"}) {
-		t.Errorf("unpushed log = %v", got)
-	}
-	assertNotMidRebase(t, repo)
 }
 
 // A history that diverges from origin (e.g. re-signed after an earlier push)
@@ -518,5 +433,172 @@ func TestForceWithoutPushIsRejected(t *testing.T) {
 
 	if err := Cmd.Execute(); err == nil {
 		t.Fatal("-f without --push succeeded")
+	}
+}
+
+// unpushedSnapshot captures everything about origin/main..HEAD that signing
+// must leave alone: tree, identities, both dates, parent count and message.
+func unpushedSnapshot(t *testing.T, repo string) string {
+	t.Helper()
+	return git(t, repo, "log", "--topo-order", "--format=%T|%an <%ae> %aI|%cn <%ce> %cI|%p|%B%x00", "origin/main..HEAD")
+}
+
+// stripParents drops the abbreviated parent hashes from a snapshot, keeping
+// only how many there are: the hashes legitimately change when signing.
+func stripParents(snapshot string) string {
+	var b strings.Builder
+	for record := range strings.SplitSeq(snapshot, "\x00") {
+		fields := strings.SplitN(record, "|", 5)
+		if len(fields) == 5 {
+			fields[3] = strconv.Itoa(len(strings.Fields(fields[3])))
+		}
+		b.WriteString(strings.Join(fields, "|"))
+		b.WriteByte(0)
+	}
+	return b.String()
+}
+
+// mergeSide merges the side branch into the current one. A conflict in
+// file.txt is resolved by hand with the given content; extra files are staged
+// into the merge commit on top of whatever the merge produced.
+func mergeSide(t *testing.T, repo, resolved string, extra map[string]string) {
+	t.Helper()
+	cmd := exec.Command("git", "merge", "--no-ff", "--no-commit", "side")
+	cmd.Dir = repo
+	_ = cmd.Run()
+	if resolved != "" {
+		if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte(resolved), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(t, repo, "add", "file.txt")
+	}
+	for name, content := range extra {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(t, repo, "add", name)
+	}
+	git(t, repo, "commit", "-m", "merge side")
+}
+
+// Re-merging would hit the same conflict again with the resolution nowhere to
+// be found, so a hand-resolved merge must be carried over as is.
+func TestRunSignsAcrossHandResolvedMerge(t *testing.T) {
+	repo := setupRepo(t)
+	commit(t, repo, "before")
+	git(t, repo, "checkout", "-b", "side")
+	commit(t, repo, "side work")
+	git(t, repo, "checkout", "main")
+	commit(t, repo, "main work")
+	mergeSide(t, repo, "resolved by hand\n", nil)
+	commit(t, repo, "after")
+	before := stripParents(unpushedSnapshot(t, repo))
+
+	if err := run(); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	if got := stripParents(unpushedSnapshot(t, repo)); got != before {
+		t.Errorf("history changed:\n got %q\nwant %q", got, before)
+	}
+	for _, line := range strings.Split(git(t, repo, "log", "--format=%G? %s", "origin/main..HEAD"), "\n") {
+		if !strings.HasPrefix(line, "G ") {
+			t.Errorf("commit not signed: %s", line)
+		}
+	}
+	if got := git(t, repo, "status", "--porcelain"); got != "" {
+		t.Errorf("working tree not clean after signing:\n%s", got)
+	}
+}
+
+// A merge commit can carry changes that neither parent has even when the
+// merge itself is clean; re-merging would silently drop them.
+func TestRunKeepsChangesMadeInMergeCommit(t *testing.T) {
+	repo := setupRepo(t)
+	commit(t, repo, "before")
+	git(t, repo, "checkout", "-b", "side")
+	if err := os.WriteFile(filepath.Join(repo, "side.txt"), []byte("side\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", "side.txt")
+	git(t, repo, "commit", "-m", "side work")
+	git(t, repo, "checkout", "main")
+	mergeSide(t, repo, "", map[string]string{"extra.txt": "only in the merge\n"})
+	tree := revParse(t, repo, "HEAD^{tree}")
+
+	if err := run(); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	if got := revParse(t, repo, "HEAD^{tree}"); got != tree {
+		t.Errorf("tree of the merge commit changed: %s -> %s", tree, got)
+	}
+	if got := git(t, repo, "log", "-1", "--format=%G?"); got != "G" {
+		t.Errorf("merge commit not signed: status %q", got)
+	}
+}
+
+// Rewriting an ancestor invalidates the signature of every descendant, so an
+// already-signed commit of yours sitting on top of an unsigned one has to be
+// signed again.
+func TestRunResignsSignedCommitAboveUnsignedOne(t *testing.T) {
+	repo := setupRepo(t)
+	commit(t, repo, "unsigned")
+	signedCommit(t, repo, "already signed")
+
+	if err := run(); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	want := []string{"G unsigned", "G already signed"}
+	if got := unpushedLog(t, repo); !slices.Equal(got, want) {
+		t.Errorf("unpushed log = %v, want %v", got, want)
+	}
+}
+
+// Signing never goes through the index, so staged work must neither block it
+// nor leak into the signed commit.
+func TestRunLeavesStagedChangesAlone(t *testing.T) {
+	repo := setupRepo(t)
+	commit(t, repo, "unsigned head")
+	tree := revParse(t, repo, "HEAD^{tree}")
+	if err := os.WriteFile(filepath.Join(repo, "staged.txt"), []byte("wip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", "staged.txt")
+
+	if err := run(); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	if got := revParse(t, repo, "HEAD^{tree}"); got != tree {
+		t.Errorf("staged change leaked into the signed commit: tree %s -> %s", tree, got)
+	}
+	if got := git(t, repo, "status", "--porcelain"); got != "A  staged.txt" {
+		t.Errorf("status = %q, want the file still staged", got)
+	}
+	if got := unpushedLog(t, repo); !slices.Equal(got, []string{"G unsigned head"}) {
+		t.Errorf("unpushed log = %v", got)
+	}
+}
+
+// Committer identity and date belong to whoever made the commit; signing
+// rewrites the object but must not claim either.
+func TestRunPreservesCommitterOfEveryRewrittenCommit(t *testing.T) {
+	repo := setupRepo(t)
+	datedCommit(t, repo, "first", "2020-01-01T00:00:00Z", "2020-01-11T00:00:00+09:00")
+	datedCommit(t, repo, "theirs", "2020-01-02T00:00:00Z", "2020-01-12T00:00:00Z", "user.name=Other", "user.email=other@example.com")
+	datedCommit(t, repo, "second", "2020-01-03T00:00:00Z", "2020-01-13T00:00:00Z")
+	before := stripParents(unpushedSnapshot(t, repo))
+
+	if err := run(); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	if got := stripParents(unpushedSnapshot(t, repo)); got != before {
+		t.Errorf("history changed:\n got %q\nwant %q", got, before)
+	}
+	if got := unpushedLog(t, repo); !slices.Equal(got, []string{"G first", "N theirs", "G second"}) {
+		t.Errorf("unpushed log = %v", got)
 	}
 }

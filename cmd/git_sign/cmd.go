@@ -5,16 +5,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 )
 
 var (
-	headOnly bool
-	doPush   bool
-	doForce  bool
+	doPush  bool
+	doForce bool
 )
 
 var Cmd = &cobra.Command{
@@ -23,9 +21,6 @@ var Cmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if doForce && !doPush {
 			return errors.New("--force only takes effect together with --push")
-		}
-		if headOnly {
-			return runHead()
 		}
 		if err := run(); err != nil {
 			return err
@@ -38,8 +33,6 @@ var Cmd = &cobra.Command{
 }
 
 func init() {
-	Cmd.Flags().BoolVar(&headOnly, "head-only", false, "sign HEAD only if it is unsigned and authored by you (used internally by rebase --exec)")
-	_ = Cmd.Flags().MarkHidden("head-only")
 	Cmd.Flags().BoolVar(&doPush, "push", false, "run `git push origin HEAD` after signing succeeds")
 	Cmd.Flags().BoolVarP(&doForce, "force", "f", false, "pass --force to the push run by --push")
 }
@@ -57,16 +50,6 @@ func push(force bool) error {
 	pushCmd.Stdout = os.Stdout
 	pushCmd.Stderr = os.Stderr
 	return pushCmd.Run()
-}
-
-func indent(s, prefix string) string {
-	lines := strings.Split(s, "\n")
-	for i, line := range lines {
-		if line != "" {
-			lines[i] = prefix + line
-		}
-	}
-	return strings.Join(lines, "\n")
 }
 
 func firstLine(s string) string {
@@ -89,31 +72,25 @@ type commitInfo struct {
 	shortHash   string
 	authorName  string
 	authorEmail string
-	authorDate  string
-	// committerDate is strict ISO 8601 so it can be fed back verbatim
-	// through GIT_COMMITTER_DATE without losing the original offset.
-	committerDate string
-	sigStatus     string
-	body          string
+	sigStatus   string
+	body        string
 }
 
 func getCommitInfo(ref string) (commitInfo, error) {
-	out, err := exec.Command("git", "log", "-1", ref, "--format=%H%n%an%n%ae%n%aD%n%cI%n%G?%n%B").Output()
+	out, err := exec.Command("git", "log", "-1", ref, "--format=%H%n%an%n%ae%n%G?%n%B").Output()
 	if err != nil {
 		return commitInfo{}, fmt.Errorf("failed to get commit %s: %w", ref, err)
 	}
-	parts := strings.SplitN(string(out), "\n", 7)
-	if len(parts) < 7 {
+	parts := strings.SplitN(string(out), "\n", 5)
+	if len(parts) < 5 {
 		return commitInfo{}, fmt.Errorf("unexpected git log output for %s", ref)
 	}
 	c := commitInfo{
-		hash:          parts[0],
-		authorName:    parts[1],
-		authorEmail:   parts[2],
-		authorDate:    parts[3],
-		committerDate: parts[4],
-		sigStatus:     parts[5],
-		body:          strings.TrimRight(parts[6], "\n"),
+		hash:        parts[0],
+		authorName:  parts[1],
+		authorEmail: parts[2],
+		sigStatus:   parts[3],
+		body:        strings.TrimRight(parts[4], "\n"),
 	}
 	if len(c.hash) >= 7 {
 		c.shortHash = c.hash[:7]
@@ -149,8 +126,10 @@ func unpushedRevisionArgs() []string {
 	return []string{"HEAD", "--not", "--remotes"}
 }
 
+// listUnpushedHashes returns parents before children, so that by the time a
+// commit is re-created all of its rewritten parents are known.
 func listUnpushedHashes() ([]string, error) {
-	args := append([]string{"log", "--reverse", "--format=%H"}, unpushedRevisionArgs()...)
+	args := append([]string{"rev-list", "--topo-order", "--reverse"}, unpushedRevisionArgs()...)
 	out, err := exec.Command("git", args...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("failed to list unpushed commits: %w", err)
@@ -162,100 +141,152 @@ func listUnpushedHashes() ([]string, error) {
 	return strings.Split(trimmed, "\n"), nil
 }
 
-func shouldSign(c commitInfo, userName, userEmail string) (bool, string) {
-	if c.authorName != userName || c.authorEmail != userEmail {
-		return false, fmt.Sprintf("not yours (%s <%s>)", c.authorName, c.authorEmail)
-	}
-	if c.sigStatus != "N" && c.sigStatus != "" {
-		return false, "already signed"
-	}
-	return true, ""
+func isMine(c commitInfo, userName, userEmail string) bool {
+	return c.authorName == userName && c.authorEmail == userEmail
 }
 
-// hasStagedChanges reports whether the index differs from HEAD. `git commit
-// --amend` would silently fold those changes into the commit being signed, so
-// signing must refuse to start until the index is clean.
-func hasStagedChanges() (bool, error) {
-	cmd := exec.Command("git", "diff", "--cached", "--quiet")
-	err := cmd.Run()
-	if err == nil {
-		return false, nil
-	}
-	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
-		return true, nil
-	}
-	return false, fmt.Errorf("failed to inspect the index: %w", err)
+func isSigned(c commitInfo) bool {
+	return c.sigStatus != "N" && c.sigStatus != ""
 }
 
-// amendSign re-creates HEAD with a signature. The index is known to match
-// HEAD, so --allow-empty only matters for commits that were empty to begin
-// with (e.g. a root `init` commit), which git would otherwise refuse to amend.
-// The committer date is carried over because amend would otherwise stamp the
-// signing time on it, which GitHub shows as the commit's date.
-func amendSign(c commitInfo) error {
-	amend := exec.Command("git", "commit", "--amend", "--no-edit", "--allow-empty", "-S")
-	amend.Env = append(os.Environ(), "HUSKY=0", "GIT_COMMITTER_DATE="+c.committerDate)
-	amend.Stdin = os.Stdin
-	amend.Stdout = os.Stdout
-	amend.Stderr = os.Stderr
-	return amend.Run()
+// rawCommit is a commit object taken apart just far enough to re-create it
+// with other parents.
+type rawCommit struct {
+	tree      string
+	parents   []string
+	author    string
+	committer string
+	encoding  string
+	// extra holds every header not covered above, continuation lines
+	// included, except the signature: that one covers the parents and is
+	// void as soon as they change.
+	extra   []string
+	message string
 }
 
-func printCommit(c commitInfo) {
-	fmt.Fprintf(os.Stderr, "Author: %s <%s>\n", c.authorName, c.authorEmail)
-	fmt.Fprintf(os.Stderr, "Date:   %s\n", c.authorDate)
-	fmt.Fprintf(os.Stderr, "\n%s\n\n", indent(c.body, "    "))
-}
-
-func runHead() error {
-	userName, err := gitConfig("user.name")
+func readRawCommit(hash string) (rawCommit, error) {
+	out, err := exec.Command("git", "cat-file", "commit", hash).Output()
 	if err != nil {
-		return err
+		return rawCommit{}, fmt.Errorf("failed to read commit %s: %w", hash, err)
 	}
-	userEmail, err := gitConfig("user.email")
-	if err != nil {
-		return err
+	head, message, _ := strings.Cut(string(out), "\n\n")
+	c := rawCommit{message: message}
+	inSignature := false
+	for line := range strings.SplitSeq(head, "\n") {
+		if strings.HasPrefix(line, " ") {
+			if !inSignature {
+				c.extra = append(c.extra, line)
+			}
+			continue
+		}
+		key, value, _ := strings.Cut(line, " ")
+		inSignature = key == "gpgsig" || key == "gpgsig-sha256"
+		switch key {
+		case "tree":
+			c.tree = value
+		case "parent":
+			c.parents = append(c.parents, value)
+		case "author":
+			c.author = value
+		case "committer":
+			c.committer = value
+		case "encoding":
+			c.encoding = value
+		case "gpgsig", "gpgsig-sha256":
+		default:
+			c.extra = append(c.extra, line)
+		}
 	}
-
-	c, err := getCommitInfo("HEAD")
-	if err != nil {
-		return err
+	if c.tree == "" || c.author == "" || c.committer == "" {
+		return rawCommit{}, fmt.Errorf("unexpected commit object for %s", hash)
 	}
-
-	if ok, reason := shouldSign(c, userName, userEmail); !ok {
-		fmt.Fprintf(os.Stderr, "skip: commit %s is %s\n", c.shortHash, reason)
-		return nil
-	}
-
-	fmt.Fprintf(os.Stderr, "signing commit %s\n", c.shortHash)
-	printCommit(c)
-	return amendSign(c)
+	return c, nil
 }
 
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+// identEnv turns a raw `Name <email> <epoch> <tz>` ident into the environment
+// git reads it back from. The date keeps git's internal form, marked with @
+// so that a small epoch is not mistaken for a calendar date.
+func identEnv(role, ident string) ([]string, error) {
+	name, rest, ok := strings.Cut(ident, " <")
+	if !ok {
+		return nil, fmt.Errorf("malformed %s ident %q", strings.ToLower(role), ident)
+	}
+	email, date, ok := strings.Cut(rest, "> ")
+	if !ok {
+		return nil, fmt.Errorf("malformed %s ident %q", strings.ToLower(role), ident)
+	}
+	return []string{
+		"GIT_" + role + "_NAME=" + name,
+		"GIT_" + role + "_EMAIL=" + email,
+		"GIT_" + role + "_DATE=@" + date,
+	}, nil
 }
 
-func resolvedExecutable() (string, error) {
-	p, err := os.Executable()
+// writeSigned creates the commit through commit-tree, the only plumbing that
+// signs. Headers in c.extra (e.g. mergetag) cannot be passed to it and are
+// dropped.
+func writeSigned(c rawCommit) (string, error) {
+	var args []string
+	if c.encoding != "" {
+		args = append(args, "-c", "i18n.commitEncoding="+c.encoding)
+	}
+	args = append(args, "commit-tree", "-S", c.tree)
+	for _, p := range c.parents {
+		args = append(args, "-p", p)
+	}
+	cmd := exec.Command("git", args...)
+	cmd.Env = os.Environ()
+	for role, ident := range map[string]string{"AUTHOR": c.author, "COMMITTER": c.committer} {
+		env, err := identEnv(role, ident)
+		if err != nil {
+			return "", err
+		}
+		cmd.Env = append(cmd.Env, env...)
+	}
+	cmd.Stdin = strings.NewReader(c.message)
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("failed to determine executable path: %w", err)
+		return "", err
 	}
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r, nil
-	}
-	return p, nil
+	return strings.TrimSpace(string(out)), nil
 }
 
+// writeUnsigned stores the commit byte for byte apart from its parents.
+// commit-tree is avoided here because it would sign under commit.gpgSign and
+// thereby put your signature on someone else's commit.
+func writeUnsigned(c rawCommit) (string, error) {
+	var b strings.Builder
+	b.WriteString("tree " + c.tree + "\n")
+	for _, p := range c.parents {
+		b.WriteString("parent " + p + "\n")
+	}
+	b.WriteString("author " + c.author + "\n")
+	b.WriteString("committer " + c.committer + "\n")
+	if c.encoding != "" {
+		b.WriteString("encoding " + c.encoding + "\n")
+	}
+	for _, line := range c.extra {
+		b.WriteString(line + "\n")
+	}
+	b.WriteString("\n" + c.message)
+
+	cmd := exec.Command("git", "hash-object", "-t", "commit", "-w", "--stdin")
+	cmd.Stdin = strings.NewReader(b.String())
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// run re-creates the unpushed commits with their trees untouched and only
+// the parents swapped for the re-created ones. Replaying them (rebase, amend)
+// is not an option: a merge would be merged afresh, which stops on any
+// conflict that was resolved by hand and silently loses changes made in the
+// merge commit itself.
 func run() error {
-	staged, err := hasStagedChanges()
-	if err != nil {
-		return err
-	}
-	if staged {
-		return errors.New("the index has staged changes; commit or stash them before signing")
-	}
-
 	userName, err := gitConfig("user.name")
 	if err != nil {
 		return err
@@ -274,86 +305,72 @@ func run() error {
 		return nil
 	}
 
-	var toSign []commitInfo
-	for _, h := range hashes {
-		c, err := getCommitInfo(h)
-		if err != nil {
+	infos := make([]commitInfo, len(hashes))
+	pending := 0
+	for i, h := range hashes {
+		if infos[i], err = getCommitInfo(h); err != nil {
 			return err
 		}
-		if ok, _ := shouldSign(c, userName, userEmail); ok {
-			toSign = append(toSign, c)
+		if isMine(infos[i], userName, userEmail) && !isSigned(infos[i]) {
+			pending++
 		}
 	}
-
-	if len(toSign) == 0 {
+	if pending == 0 {
 		fmt.Fprintln(os.Stderr, "no unsigned commits authored by you among unpushed commits")
 		return nil
 	}
 
-	headHash := hashes[len(hashes)-1]
-
-	// If only HEAD itself needs signing, just amend.
-	if len(toSign) == 1 && toSign[0].hash == headHash {
-		c := toSign[0]
-		fmt.Fprintf(os.Stderr, "signing commit %s\n", c.shortHash)
-		printCommit(c)
-		return amendSign(c)
-	}
-
-	fmt.Fprintf(os.Stderr, "signing %d commit(s) via rebase:\n", len(toSign))
-	for _, c := range toSign {
-		fmt.Fprintf(os.Stderr, "  %s %s\n", c.shortHash, firstLine(c.body))
-	}
-
-	// Rebase from the parent of the earliest commit that needs signing.
-	earliest := toSign[0]
-	parentOut, parentErr := exec.Command("git", "rev-parse", earliest.hash+"^").Output()
-
-	executable, err := resolvedExecutable()
+	headOut, err := exec.Command("git", "rev-parse", "HEAD").Output()
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to resolve HEAD: %w", err)
 	}
-	execCmd := shellQuote(executable) + " git-sign --head-only"
+	oldHead := strings.TrimSpace(string(headOut))
 
-	// Commits replayed after the first signed one get rewritten even when
-	// they are not signed themselves; pinning their committer date to the
-	// author date keeps the rebase time out of the history. The --exec amend
-	// then carries that date over for the ones it signs.
-	args := []string{"rebase", "--rebase-merges", "--committer-date-is-author-date", "--exec", execCmd}
-	if parentErr != nil {
-		args = append(args, "--root")
-	} else {
-		args = append(args, strings.TrimSpace(string(parentOut)))
-	}
-
-	rebaseCmd := exec.Command("git", args...)
-	rebaseCmd.Env = append(os.Environ(), "HUSKY=0")
-	rebaseCmd.Stdin = os.Stdin
-	rebaseCmd.Stdout = os.Stdout
-	rebaseCmd.Stderr = os.Stderr
-	if err := rebaseCmd.Run(); err != nil {
-		if !rebaseInProgress() {
+	rewritten := map[string]string{}
+	signed := 0
+	for _, info := range infos {
+		c, err := readRawCommit(info.hash)
+		if err != nil {
 			return err
 		}
-		abort := exec.Command("git", "rebase", "--abort")
-		abort.Stderr = os.Stderr
-		if abortErr := abort.Run(); abortErr != nil {
-			return fmt.Errorf("rebase failed (%w) and `git rebase --abort` also failed: %w; resolve the rebase manually", err, abortErr)
+		parentRewritten := false
+		for i, p := range c.parents {
+			if n, ok := rewritten[p]; ok {
+				c.parents[i] = n
+				parentRewritten = true
+			}
 		}
-		return fmt.Errorf("signing during rebase failed (%w); rebase aborted, repository restored to its original state", err)
-	}
-	return nil
-}
-
-func rebaseInProgress() bool {
-	for _, name := range []string{"rebase-merge", "rebase-apply"} {
-		out, err := exec.Command("git", "rev-parse", "--git-path", name).Output()
-		if err != nil {
+		mine := isMine(info, userName, userEmail)
+		if !parentRewritten && (!mine || isSigned(info)) {
 			continue
 		}
-		if _, err := os.Stat(strings.TrimSpace(string(out))); err == nil {
-			return true
+
+		// A commit of yours that was already signed loses that signature
+		// once an ancestor is rewritten, so it is signed again.
+		var newHash string
+		if mine {
+			fmt.Fprintf(os.Stderr, "signing commit %s %s\n", info.shortHash, firstLine(info.body))
+			newHash, err = writeSigned(c)
+			signed++
+		} else {
+			newHash, err = writeUnsigned(c)
 		}
+		if err != nil {
+			return fmt.Errorf("failed to re-create commit %s (%w); nothing was changed", info.shortHash, err)
+		}
+		rewritten[info.hash] = newHash
 	}
-	return false
+
+	newHead, ok := rewritten[oldHead]
+	if !ok {
+		return nil
+	}
+	// The trees are identical, so moving the ref leaves the index and the
+	// working tree exactly as consistent with HEAD as they were.
+	update := exec.Command("git", "update-ref", "-m", fmt.Sprintf("git-sign: sign %d commit(s)", signed), "HEAD", newHead, oldHead)
+	update.Stderr = os.Stderr
+	if err := update.Run(); err != nil {
+		return fmt.Errorf("failed to move HEAD to the signed history: %w", err)
+	}
+	return nil
 }
