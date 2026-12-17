@@ -1,1 +1,3 @@
 /bin/
+# The private sbxwrap profile, kept beside the code it configures.
+/cmd/sbxwrap/profile/
