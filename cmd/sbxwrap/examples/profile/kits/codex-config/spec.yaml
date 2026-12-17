@@ -1,0 +1,19 @@
+schemaVersion: "3"
+kind: mixin
+displayName: Codex configuration
+description: "Installs defaults via Codex's system config"
+
+requires: ["codex"]
+
+# ~/.codex/config.toml is written by sbx on create. /etc/codex/config.toml is
+# Codex's system layer, the lowest in its stack, so what is set there is a
+# default: a key the user file also sets keeps the user file's value. Linked
+# rather than copied for the reason given in kits/claude-config.
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: mkdir -p /etc/codex && ln -sfn /home/agent/.config/sbxwrap/codex-config/config.toml /etc/codex/config.toml
+          user: "0"
+          description: "Link the defaults in as Codex's system config"
+      files: []

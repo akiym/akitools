@@ -1,0 +1,37 @@
+schemaVersion: "3"
+kind: mixin
+displayName: Claude Code configuration
+description: "Installs settings as Claude Code managed settings drop-ins"
+
+requires: ["claude"]
+
+# ~/.claude/settings.json is rewritten by sbx on every create, so settings go
+# into managed settings drop-ins, which Claude Code layers above the user
+# file. Claude Code merges the `env` of every drop-in, so these coexist with
+# the one sbxwrap's own sbxwrap-claude kit installs (10-sbxwrap-ide.json).
+#
+# /etc is root's and kit files land in the home directory, after the install
+# commands. So each drop-in is a symlink made at install time, as root, to
+# where the shipped file is going to be.
+#
+# The second drop-in is separate on purpose: Claude Code refuses to start
+# Remote Control while that variable is set, and `remote_control_suspend` in
+# sbxwrap.toml sets a whole file aside, not one key.
+#
+# managed-settings.json here only turns the auto-updater off. It is also
+# where a default model, `permissions.defaultMode`, a status line or
+# `enabledPlugins` would go. Claude Code does not start unless each drop-in is
+# a JSON object.
+#
+# Not named `claude`: sbx refuses a kit named like the agent's own.
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: mkdir -p /etc/claude-code/managed-settings.d && ln -sfn /home/agent/.config/sbxwrap/claude-config/managed-settings.json /etc/claude-code/managed-settings.d/50-example.json
+          user: "0"
+          description: "Link the settings in as a Claude Code managed settings drop-in"
+        - command: ln -sfn /home/agent/.config/sbxwrap/claude-config/nonessential-traffic-off.json /etc/claude-code/managed-settings.d/60-example-nonessential-traffic-off.json
+          user: "0"
+          description: "Link the nonessential-traffic opt-out in as a drop-in of its own"
+      files: []

@@ -1,0 +1,35 @@
+schemaVersion: "3"
+kind: mixin
+displayName: Dotfiles
+description: "Ships shared dotfiles (agent instruction files, global gitignore) into the sandbox home"
+
+# Everything under files/home/ lands in /home/agent at the same path: sbxwrap
+# turns each file into a lifecycle `files` entry in place of the `files: []`
+# line below, which therefore has to stay, exactly once. Only `.sh` files get
+# the executable bit.
+#
+# The files are written after the install commands, so an install command
+# cannot read them; it can link to where they will be (see kits/claude-config).
+# Edits reach an existing sandbox with `sbxwrap <agent> --sync-dotfiles`.
+#
+# Don't ship ~/.claude/settings.json, ~/.codex/config.toml or ~/.gitconfig:
+# sbx writes those itself. The agent kits here use the system-wide layer of
+# each agent instead, and the startup command below is how a git setting is
+# made to stick: startup runs after sbx has seeded ~/.gitconfig, on every
+# start, where an install command would be overwritten.
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      startup:
+        - command:
+            - bash
+            - -c
+            - |
+              set -eu
+              want="$HOME/.config/git/ignore"
+              [ -f "$want" ] || exit 0
+              [ "$(git config --global --get core.excludesFile || true)" = "$want" ] ||
+                  git config --global core.excludesFile "$want"
+          user: "1000"
+          description: "Point core.excludesFile at the shared gitignore"
+      files: []

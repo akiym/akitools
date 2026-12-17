@@ -1,0 +1,52 @@
+schemaVersion: "3"
+kind: mixin
+displayName: sbxwrap IDE bridge for Claude Code
+description: "Lets Claude Code reach the sbxwrap IDE bridge: allows the relay ports and points Claude Code at them through a managed settings drop-in. Also stands in for a missing sbx-claude-hook"
+
+requires: ["claude"]
+
+# Not named `claude`: sbx refuses a composition holding a kit of the same name
+# as the agent's own kit.
+#
+# Schema v3 has no automatic files/home injection: the launcher turns every
+# file under files/home into a lifecycle `files` entry when it materializes
+# the kit, replacing the `files: []` line below (see assets.go). Those files
+# are written after the install hooks, and cannot be written outside the
+# agent's reach, so the drop-in is a symlink to the shipped file, made by an
+# install hook before its target exists.
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          # IDE bridge relay ports on the host (JetBrains/VS Code plugin). The
+          # proxy matches host.docker.internal:<port> as localhost:<port>.
+          # One per concurrent session, ten to match idebridge.RelayPorts — keep
+          # the two lists in step. See internal/idebridge.
+          - localhost:52581
+          - localhost:52582
+          - localhost:52583
+          - localhost:52584
+          - localhost:52585
+          - localhost:52586
+          - localhost:52587
+          - localhost:52588
+          - localhost:52589
+          - localhost:52590
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: mkdir -p /etc/claude-code/managed-settings.d && ln -sfn /home/agent/.config/sbxwrap/claude/ide-settings.json /etc/claude-code/managed-settings.d/10-sbxwrap-ide.json
+          user: "0"
+          description: "Link the IDE bridge settings in as a Claude Code managed settings drop-in"
+        # sbx seeds ~/.claude/settings.json with Notification/Stop/
+        # UserPromptSubmit hooks that run this path, yet neither it nor the
+        # docker/sandbox-templates:claude image provides the file, so every
+        # prompt reports "hook failed". A no-op keeps the session quiet; the
+        # existence check leaves a real one alone once something ships it.
+        - command: |-
+            [ -e /usr/local/bin/sbx-claude-hook ] || { printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/sbx-claude-hook && chmod 755 /usr/local/bin/sbx-claude-hook; }
+          user: "0"
+          description: "Stand in for the sbx-claude-hook that sbx's seeded hooks expect"
+      files: []

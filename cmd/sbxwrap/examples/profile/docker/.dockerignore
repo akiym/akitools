@@ -1,0 +1,5 @@
+# Patterns match the whole context-relative path, so the `**/` is what keeps
+# these out of docker/skills/<skill>/ as well.
+**/.DS_Store
+**/*.swp
+**/*~

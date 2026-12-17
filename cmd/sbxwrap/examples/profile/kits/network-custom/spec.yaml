@@ -1,0 +1,30 @@
+schemaVersion: "3"
+kind: mixin
+displayName: Network allowlist (custom)
+description: "Egress allowlist entries on top of the built-in ones, shared by all agents"
+
+# Hosts every sandbox of yours needs beyond sbxwrap's network-balanced kit.
+# A host one project needs does not belong here: allow it on that sandbox
+# with `sbxwrap policy allow network <host>`, which survives --recreate.
+#
+# Kits enforce exact hosts and single-label wildcards (`*.example.test`);
+# `**.` and mid-label wildcards are not enforced. Rules apply at creation, so
+# a change here takes `sbxwrap <agent> --recreate`.
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          # A package registry proxy or mirror the template image is set up
+          # to install through: one host per ecosystem.
+          - npm.registry.example.test:443
+          - pypi.registry.example.test:443
+
+          # Container registries answer from a manifest host and a separate
+          # blob host; allowing only the first fails halfway through a pull.
+          - registry-1.docker.io:443
+          - auth.docker.io:443
+
+          # A service on the host's loopback (a local model server, say) is
+          # reached as host.docker.internal and allowed as localhost:<port>.
+          # - localhost:1234

@@ -1,0 +1,75 @@
+# An example profile. Copy the directory to ~/.config/sbxwrap/profile (or
+# point $SBXWRAP_PROFILE at it), then run `sbxwrap profile check`.
+
+# --- Agents: which kits, and optionally which image, each agent gets --------
+#
+# `kits` are directories under kits/, added after sbxwrap's built-in ones.
+# Leave `template` out to stay on sbx's own image for the agent; set it once
+# `sbxwrap templates` has built and loaded the image named here, because a
+# sandbox cannot be created from an image that is not in sbx's store.
+
+[agents.claude]
+kits = ["network-custom", "dotfiles", "claude-config"]
+# template = "my-sandbox:claude-code"
+# The image below bakes skills into ~/.claude/skills; sbx's shared skills
+# store would be mounted over them unless it is turned off.
+# skills = "off"
+# Managed settings drop-ins to set aside for `sbxwrap claude --rc`; see
+# kits/claude-config.
+remote_control_suspend = ["60-example-nonessential-traffic-off.json"]
+
+[agents.codex]
+kits = ["network-custom", "dotfiles", "codex-config"]
+# template = "my-sandbox:codex"
+
+[agents.opencode]
+kits = ["network-custom", "dotfiles"]
+# template = "my-sandbox:opencode"
+
+# --- Template images: built by `sbxwrap templates` -------------------------
+#
+# One Dockerfile, one stage per agent. A build that needs a credential (a
+# token for a private package registry, say) declares it under `secrets` and
+# reads it with `RUN --mount=type=secret` in docker/Dockerfile; the value
+# comes from the environment `sbxwrap templates` runs in, which the Makefile
+# here fills.
+
+[[templates]]
+name       = "my-sandbox:claude-code"
+target     = "claude-code"
+build_args = ["AGENT=claude-code"]
+# secrets  = ["id=registry_token,env=REGISTRY_TOKEN"]
+
+[[templates]]
+name       = "my-sandbox:codex"
+target     = "codex"
+build_args = ["AGENT=codex"]
+
+[[templates]]
+name       = "my-sandbox:opencode"
+target     = "opencode"
+build_args = ["AGENT=opencode"]
+
+# --- Hooks: run in the sandbox on every launch, right before attaching ------
+#
+# This one copies a script in and runs it. Use it for what has to follow the
+# workspace or change more often than a sandbox is recreated.
+
+[[hooks]]
+name = "setup"
+copy = [{ from = "hooks/setup.sh", to = ".local/bin/sbxwrap-setup", mode = "0755" }]
+run  = '"$HOME/.local/bin/sbxwrap-setup"'
+
+# A tool of your own goes in the same way. Build it for the sandbox (Linux, the
+# host's architecture) into bin/, which `make tools` does, and uncomment:
+#
+# [[hooks]]
+# name   = "mytool"
+# agents = ["claude", "codex"]
+# copy   = [{ from = "bin/mytool", to = ".local/bin/mytool", mode = "0755" }]
+# run    = '''
+# "$HOME/.local/bin/mytool" install --agent "$SBXWRAP_AGENT"
+# cd "$SBXWRAP_WORKSPACE"
+# git rev-parse --show-toplevel >/dev/null 2>&1 || exit 0
+# exec "$HOME/.local/bin/mytool" init
+# '''

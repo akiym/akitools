@@ -1,0 +1,7 @@
+{
+  "env": {
+    "CLAUDE_CODE_IDE_HOST_OVERRIDE": "host.docker.internal",
+    "CLAUDE_CODE_AUTO_CONNECT_IDE": "true",
+    "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL": "1"
+  }
+}

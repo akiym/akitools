@@ -20,6 +20,7 @@ COMMANDS = \
 	random_string \
 	rotn \
 	sbx-backup \
+	sbxwrap \
 	shellcode \
 	tobin \
 	tohex \

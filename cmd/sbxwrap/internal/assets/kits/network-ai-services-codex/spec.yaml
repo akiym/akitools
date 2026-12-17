@@ -1,0 +1,24 @@
+schemaVersion: "3"
+kind: mixin
+displayName: Network allowlist (AI services, Codex)
+description: "Egress allowlist for OpenAI/ChatGPT endpoints; denies ChatGPT A/B telemetry"
+
+requires: ["codex"]
+
+# Multi-label (`**.`) wildcards are not enforced by kits yet; the original
+# rules are kept as comments. Add concrete hosts as exact entries instead.
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        deny:
+          - ab.chatgpt.com
+
+        allow:
+          # - "**.openai.com:443"
+          - chatgpt.com:443
+          # - "**.chatgpt.com:443"
+          # - "**.oaistatic.com:443"
+          # - "**.oaiusercontent.com:443"
+          - cdn.openaimerge.com:443

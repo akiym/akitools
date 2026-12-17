@@ -1,0 +1,6 @@
+# sbx seeds an excludes file holding this entry; keep it now that
+# core.excludesFile points here instead.
+.sbx
+
+.DS_Store
+.idea/
