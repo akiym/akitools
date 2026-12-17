@@ -9,6 +9,17 @@ class SocatCommand(gdb.Command):
                                            gdb.COMPLETE_FILENAME)
 
     # taken from gdb-peda -----
+    #
+    # The methods down to the closing marker come from PEDA
+    # (https://github.com/longld/peda) and stay under its license, not the
+    # one of this repository:
+    #
+    #   PEDA - Python Exploit Development Assistance for GDB
+    #   Copyright (C) 2012 Long Le Dinh <longld at vnsecurity.net>
+    #
+    #   This work is licensed under a Creative Commons
+    #   Attribution-NonCommercial-ShareAlike 3.0 Unported License.
+    #   http://creativecommons.org/licenses/by-nc-sa/3.0/
 
     def execute_redirect(self, gdb_command, silent=False):
         """
