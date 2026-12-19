@@ -27,26 +27,26 @@ COMMANDS = \
 all: build
 
 .PHONY: build
-build: bin $(COMMANDS)
+build: bin-darwin
 
 .PHONY: build-all
-build-all: bin-darwin bin-linux $(COMMANDS)
+build-all: bin-darwin bin-linux
 
-.PHONY: bin
-bin: bin-darwin
+# Linking belongs to each platform's build: a link made for a platform that was
+# not built would point at a missing or stale binary.
+define link-commands
+	for c in $(COMMANDS); do ln -sf akitools $(1)/$$c; done
+endef
 
 .PHONY: bin-darwin
 bin-darwin:
 	GOOS=darwin GOARCH=arm64 go build -ldflags=$(BUILD_LDFLAGS) -o bin/darwin-arm64/akitools
+	$(call link-commands,bin/darwin-arm64)
 
 .PHONY: bin-linux
 bin-linux:
 	GOOS=linux GOARCH=amd64 go build -ldflags=$(BUILD_LDFLAGS) -o bin/linux-amd64/akitools
-
-.PHONY: $(COMMANDS)
-$(COMMANDS):
-	ln -sf akitools bin/darwin-arm64/$@
-	ln -sf akitools bin/linux-amd64/$@
+	$(call link-commands,bin/linux-amd64)
 
 # -race needs cgo, i.e. a C compiler and libc headers on the machine.
 .PHONY: test
