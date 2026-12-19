@@ -6,19 +6,15 @@ COMMANDS = \
 	ccwrap \
 	cmdsbx \
 	command-wrapper \
-	d \
 	docidx \
-	gadgets \
 	gistwrapper \
 	git-branch-recent \
 	git-sign \
 	htmlmd \
 	jwt \
-	libc-offsets \
 	noln \
 	o \
 	random_string \
-	rotn \
 	sbx-backup \
 	sbxwrap \
 	shellcode \
