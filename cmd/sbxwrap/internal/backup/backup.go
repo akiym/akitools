@@ -1,16 +1,16 @@
-package sbxbackup
+// Package backup copies agent session logs (claude, codex, opencode) out of
+// sandboxes by reading the containerd ext4 images directly, so no sandbox is
+// started or otherwise touched.
+package backup
 
 import (
-	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -18,14 +18,7 @@ import (
 	diskfs "github.com/diskfs/go-diskfs"
 	"github.com/diskfs/go-diskfs/disk"
 	"github.com/diskfs/go-diskfs/filesystem"
-	"github.com/mattn/go-isatty"
-	"github.com/spf13/cobra"
 )
-
-// Requirements:
-// - sbx (Docker Sandboxes CLI) — used only to list and remove sandboxes.
-//   Logs are extracted by reading the containerd ext4 images directly, so
-//   sandboxes are never started (or otherwise touched) during backup.
 
 // Layout under the Docker Sandboxes containerd root:
 //
@@ -46,109 +39,6 @@ const (
 	opencodeDBInner    = "upper/home/agent/.local/share/opencode/opencode.db"
 )
 
-var (
-	flagKeep bool
-	flagAll  bool
-)
-
-var Cmd = &cobra.Command{
-	Use:   "sbx-backup [SANDBOX...]",
-	Short: "Backup agent logs (claude, codex, opencode) from stopped sbx sandboxes, then remove them",
-	RunE: func(cmd *cobra.Command, args []string) error {
-		return run(args)
-	},
-}
-
-func init() {
-	Cmd.Flags().BoolVar(&flagKeep, "keep", false, "backup only; do not remove sandboxes")
-	Cmd.Flags().BoolVarP(&flagAll, "all", "a", false, "include running sandboxes in backup (only stopped ones are removed)")
-}
-
-type sandbox struct {
-	Name   string
-	ID     string
-	Agent  string
-	Status string
-}
-
-func run(args []string) error {
-	sandboxes, err := listSandboxes()
-	if err != nil {
-		return err
-	}
-
-	var targets []sandbox
-	if len(args) > 0 {
-		byName := make(map[string]sandbox, len(sandboxes))
-		for _, s := range sandboxes {
-			byName[s.Name] = s
-		}
-		for _, name := range args {
-			s, ok := byName[name]
-			if !ok {
-				return fmt.Errorf("sandbox not found: %s", name)
-			}
-			if isRunning(s.Status) && !flagAll {
-				return fmt.Errorf("sandbox %s is running; stop it first or use --all", name)
-			}
-			targets = append(targets, s)
-		}
-	} else {
-		for _, s := range sandboxes {
-			if flagAll || !isRunning(s.Status) {
-				targets = append(targets, s)
-			}
-		}
-		if len(targets) == 0 {
-			fmt.Println("no stopped sandboxes")
-			return nil
-		}
-	}
-
-	croot, err := containerdRoot()
-	if err != nil {
-		return err
-	}
-	root := filepath.Join(xdgDataHome(), "akitools", "sbx-backup")
-
-	for _, s := range targets {
-		if isRunning(s.Status) {
-			fmt.Printf("note: %s is running; codex/opencode logs may be stale\n", s.Name)
-		}
-	}
-
-	// Codex/opencode logs live in anonymous snapshots, so they are always
-	// backed up for every sandbox at once, regardless of the targets.
-	// A snapshot failure is reported only after the Claude volumes are
-	// saved: an unrelated unreadable snapshot must not cost the logs that
-	// could still be rescued, and returning it later still blocks removal.
-	total, snapErr := backupSnapshots(croot, root)
-
-	for _, s := range targets {
-		n, err := backupClaude(s, croot, root)
-		total += n
-		if err != nil {
-			return fmt.Errorf("%s: %w", s.Name, err)
-		}
-	}
-	fmt.Printf("saved %d files to %s\n", total, displayPath(root))
-
-	if snapErr != nil {
-		return snapErr
-	}
-	if flagKeep {
-		return nil
-	}
-	// Running sandboxes are only ever backed up (--all), never removed.
-	var stopped []string
-	for _, s := range targets {
-		if !isRunning(s.Status) {
-			stopped = append(stopped, s.Name)
-		}
-	}
-	return removeSandboxes(stopped)
-}
-
 // printFiles lists freshly copied files relative to the backup root.
 func printFiles(root string, files []string) {
 	for _, f := range files {
@@ -160,87 +50,8 @@ func printFiles(root string, files []string) {
 	}
 }
 
-func displayPath(p string) string {
-	home, err := os.UserHomeDir()
-	if err == nil && strings.HasPrefix(p, home+string(filepath.Separator)) {
-		return "~" + p[len(home):]
-	}
-	return p
-}
-
-func listSandboxes() ([]sandbox, error) {
-	out, err := exec.Command("sbx", "ls", "--json").Output()
-	if err != nil {
-		return nil, fmt.Errorf("sbx ls --json: %w", err)
-	}
-	return parseSandboxes(out)
-}
-
-func parseSandboxes(data []byte) ([]sandbox, error) {
-	var v any
-	if err := json.Unmarshal(data, &v); err != nil {
-		return nil, fmt.Errorf("parse sbx ls output: %w", err)
-	}
-	items, ok := v.([]any)
-	if !ok {
-		m, ok := v.(map[string]any)
-		if !ok {
-			return nil, errors.New("unexpected sbx ls output format")
-		}
-		for _, key := range []string{"sandboxes", "items"} {
-			if a, ok := m[key].([]any); ok {
-				items = a
-				break
-			}
-		}
-		if items == nil {
-			return nil, errors.New("unexpected sbx ls output format")
-		}
-	}
-	var out []sandbox
-	for _, it := range items {
-		m, ok := it.(map[string]any)
-		if !ok {
-			continue
-		}
-		s := sandbox{
-			Name:   stringField(m, "name", "Name", "id", "ID"),
-			ID:     stringField(m, "id", "ID"),
-			Agent:  stringField(m, "agent", "Agent"),
-			Status: stringField(m, "status", "state", "Status", "State"),
-		}
-		if s.Name != "" {
-			out = append(out, s)
-		}
-	}
-	return out, nil
-}
-
-func stringField(m map[string]any, keys ...string) string {
-	for _, k := range keys {
-		if v, ok := m[k].(string); ok && v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func isRunning(status string) bool {
-	return strings.Contains(strings.ToLower(status), "running")
-}
-
-func xdgDataHome() string {
-	if v := os.Getenv("XDG_DATA_HOME"); v != "" {
-		return v
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ".local/share"
-	}
-	return filepath.Join(home, ".local", "share")
-}
-
-func containerdRoot() (string, error) {
+// ContainerdRoot locates the containerd root of the Docker Sandboxes daemon.
+func ContainerdRoot() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -298,10 +109,11 @@ func readFile(fsys fs.FS, p string) ([]byte, error) {
 	return buf, nil
 }
 
-// backupSnapshots extracts Codex sessions and opencode databases from every
+// Snapshots extracts Codex sessions and opencode databases from every
 // snapshot's rwlayer.img into the backup root, returning the number of files
-// saved.
-func backupSnapshots(croot, root string) (int, error) {
+// saved. It covers every sandbox at once: a snapshot cannot be attributed to
+// one.
+func Snapshots(croot, root string) (int, error) {
 	entries, err := os.ReadDir(filepath.Join(croot, snapshotsRel))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -384,11 +196,11 @@ func backupOpencodeDB(fsys fs.FS, root string) ([]string, error) {
 	return saved, nil
 }
 
-// backupClaude copies the sandbox's Claude Code project volumes, returning
-// the number of files saved.
-func backupClaude(s sandbox, croot, root string) (int, error) {
+// Claude copies the named sandbox's Claude Code project volumes into the
+// backup root, returning the number of files saved.
+func Claude(name, croot, root string) (int, error) {
 	total := 0
-	for _, img := range claudeVolumeImages(croot, s.Name) {
+	for _, img := range claudeVolumeImages(croot, name) {
 		files, err := backupVolume(img, filepath.Join(root, "claude", "projects"))
 		printFiles(root, files)
 		total += len(files)
@@ -509,46 +321,4 @@ func writeFile(dst string, data []byte) error {
 		return err
 	}
 	return os.WriteFile(dst, data, 0o600)
-}
-
-// removeSandboxes confirms and removes the named sandboxes in one batch.
-func removeSandboxes(names []string) error {
-	if len(names) == 0 {
-		return nil
-	}
-	if !confirmRemoval(names) {
-		fmt.Printf("kept %s\n", strings.Join(names, ", "))
-		return nil
-	}
-	for _, name := range names {
-		if err := removeSandbox(name); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-	}
-	return nil
-}
-
-func confirmRemoval(names []string) bool {
-	if !isatty.IsTerminal(os.Stdin.Fd()) {
-		fmt.Println("stdin is not a terminal; skipping removal")
-		return false
-	}
-	fmt.Println("The following stopped sandboxes will be removed:")
-	for _, name := range names {
-		fmt.Printf("  %s\n", name)
-	}
-	fmt.Print("Do you want to continue? [y/N]: ")
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil {
-		return false
-	}
-	answer := strings.ToLower(strings.TrimSpace(line))
-	return answer == "y" || answer == "yes"
-}
-
-func removeSandbox(name string) error {
-	cmd := exec.Command("sbx", "rm", "--force", name)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
 }

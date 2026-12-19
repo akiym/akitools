@@ -20,7 +20,6 @@ import (
 	"github.com/akiym/akitools/cmd/noln"
 	"github.com/akiym/akitools/cmd/o"
 	"github.com/akiym/akitools/cmd/random_string"
-	"github.com/akiym/akitools/cmd/sbxbackup"
 	"github.com/akiym/akitools/cmd/sbxwrap"
 	"github.com/akiym/akitools/cmd/shellcode"
 	"github.com/akiym/akitools/cmd/tobin"
@@ -54,7 +53,6 @@ func main() {
 	rootCmd.AddCommand(noln.Cmd)
 	rootCmd.AddCommand(o.Cmd)
 	rootCmd.AddCommand(random_string.Cmd)
-	rootCmd.AddCommand(sbxbackup.Cmd)
 	rootCmd.AddCommand(sbxwrap.Cmd)
 	rootCmd.AddCommand(shellcode.Cmd)
 	rootCmd.AddCommand(tobin.Cmd)

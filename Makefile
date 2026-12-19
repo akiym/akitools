@@ -15,7 +15,6 @@ COMMANDS = \
 	noln \
 	o \
 	random_string \
-	sbx-backup \
 	sbxwrap \
 	shellcode \
 	tobin \

@@ -22,6 +22,7 @@ func TestDirsFallBackUnderHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("XDG_STATE_HOME", "")
 
 	tests := []struct {
@@ -30,6 +31,7 @@ func TestDirsFallBackUnderHome(t *testing.T) {
 		want string
 	}{
 		{"config", ConfigDir, filepath.Join(home, ".config", "sbxwrap")},
+		{"data", DataDir, filepath.Join(home, ".local", "share", "sbxwrap")},
 		{"state", StateDir, filepath.Join(home, ".local", "state", "sbxwrap")},
 	}
 	for _, tt := range tests {

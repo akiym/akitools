@@ -14,8 +14,10 @@ attach. Around that it adds what sbx leaves to the user:
   ([IDE integration](#ide-integration-jetbrains--vs-code));
 - sandboxes per branch ([`--worktree`](#per-branch-sandboxes---worktree)) and
   across repositories ([`--workspaces`](#multiple-workspaces));
-- `exec`, `policy`, `mcp`, `secret`, `update` and `du` for the sandbox of the
-  current directory, without looking up its name.
+- `exec`, `policy`, `mcp`, `secret` and `update` for the sandbox of the
+  current directory, without looking up its name;
+- `du` and `backup` across all sandboxes: what each costs on disk, and the
+  agents' logs saved before a sandbox is removed.
 
 Template images, extra kits and setup hooks are not built in: they come from a
 [profile](#profile), a directory read at run time, and sbxwrap works without
@@ -326,6 +328,39 @@ volumes in separate tables (85 volume rows for 29 sandboxes on one host);
 `sbxwrap du` adds each sandbox's volumes to its row, matching them by name.
 See `docs/sbx.md` for the output this reads.
 
+## Backing up agent logs (`sbxwrap backup`)
+
+Removing a sandbox takes the agent's conversation logs with it. `sbxwrap
+backup` copies them to the host first, then offers to remove the sandboxes it
+backed up:
+
+```console
+$ sbxwrap backup
+  claude/projects/-Users-you-src-api/11111111-2222-3333-4444-555555555555.jsonl
+saved 1 files to ~/.local/share/akitools/sbx-backup
+The following stopped sandboxes will be removed:
+  claude-api
+Do you want to continue? [y/N]:
+```
+
+- Without arguments it takes every stopped sandbox, not only the current
+  directory's; `sbxwrap backup <sandbox>...` names them instead.
+- `--keep` backs up without offering the removal. `--all` includes running
+  sandboxes, which are backed up but never removed; their codex and opencode
+  logs may be stale, as those reach the disk image when the sandbox stops.
+- Saved are Claude Code's `~/.claude/projects`, Codex's `~/.codex/sessions`
+  and the opencode database, under `claude/`, `codex/` and `opencode/` of
+  `$XDG_DATA_HOME/akitools/sbx-backup` (`~/.local/share/...` by default).
+  Files are merged into what earlier runs saved and are readable by the
+  owner only: they hold whatever the sessions touched.
+- Codex and opencode logs cannot be attributed to a sandbox, so they are
+  saved for all sandboxes on every run.
+- Nothing is started: the logs are read from the sandboxes' ext4 images on
+  the host. This reads sbx's storage under `~/Library/Application Support`
+  and so works on macOS only.
+- The removal is skipped when stdin is not a terminal or a snapshot could
+  not be read.
+
 ## Permission prompts that survive bypass mode (`--no-prompt`)
 
 Claude Code in `bypassPermissions` mode (which a profile's managed settings
@@ -500,7 +535,7 @@ make test      # go test -race ./...
 
 ```
 cmd.go                The agent subcommands, exec, policy, mcp, secret, update
-du.go, templates.go, profilecmd.go
+du.go, backup.go, templates.go, profilecmd.go
 internal/
   assets/             Embeds the built-in kits and materialises them, with
                       the profile's, for `sbx create --kit`
@@ -514,6 +549,7 @@ internal/
   idebridge/          Claude Code IDE bridge (lockfile discovery, in-process relay)
   netpolicy/          Persist manual per-sandbox network rules across recreates
   carryover/          Saves and restores the agent's home across --recreate
+  backup/             Copies agent logs out of the sandboxes' ext4 images
   secret/             GitHub token sources registered with sbx
   worktree/           git worktrees for --worktree
   hostgit/            git on the host, against a repository a sandbox can write
@@ -542,7 +578,7 @@ prints a notice saying so on stderr; a default location with nothing there
 stays silent. A path that exists but is not a directory is an error. A
 directory without a readable, valid `sbxwrap.toml` is an error, but only for
 the agent subcommands, `templates` and `profile check`: `exec`, `policy`,
-`mcp`, `secret`, `update` and `du` never read the profile.
+`mcp`, `secret`, `update`, `du` and `backup` never read the profile.
 
 ```
 <profile>/

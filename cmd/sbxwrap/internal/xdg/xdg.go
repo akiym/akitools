@@ -13,6 +13,11 @@ func ConfigDir(elem ...string) (string, error) {
 	return dir("XDG_CONFIG_HOME", ".config", elem)
 }
 
+// DataDir returns $XDG_DATA_HOME (or ~/.local/share) joined with elem.
+func DataDir(elem ...string) (string, error) {
+	return dir("XDG_DATA_HOME", filepath.Join(".local", "share"), elem)
+}
+
 // StateDir returns $XDG_STATE_HOME (or ~/.local/state) joined with elem.
 func StateDir(elem ...string) (string, error) {
 	return dir("XDG_STATE_HOME", filepath.Join(".local", "state"), elem)

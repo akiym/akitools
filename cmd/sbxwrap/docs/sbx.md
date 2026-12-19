@@ -76,6 +76,7 @@ section names flags, it is the ones this repository uses, not the full set.
 | `internal/idebridge/idebridge.go` | `sbx exec` to seed a file; the proxy matching `host.docker.internal:<port>` as `localhost:<port>` |
 | `internal/templates/templates.go` | `sbx template load` |
 | `du.go` | `sbx df --format json` shape (`containers[].{name,state,size}`, `volumes[].{name,size}`, `summaries[].{type,size}`) and the kit volume naming `sandbox-plugin-<sandbox>-<agent>-<hash>`. See "Disk usage" below |
+| `backup.go`, `internal/backup/` | `sbx rm --force <name>`; the containerd root at `~/Library/Application Support/com.docker.sandboxes/sandboxes/sandboxd/containerd/root` (macOS) with kit volumes as ext4 images `com.docker.volume.driver.v1.block/images/sandbox-plugin-<sandbox>-claude-<hash>.img` and each container's writable layer as `io.containerd.snapshotter.v1.erofs/snapshots/<N>/rwlayer.img` (ext4, the home under `/upper/home/agent`, flushed on stop) |
 | `internal/assets/kits/*/spec.yaml`, `profile/kits/*/spec.yaml` | kit schema v3 (since v0.51): `capabilities` with `network-policy@1` and `lifecycle@1` (install/startup hooks, `files`); `requires: ["<agent>"]`; the kit name taken from its directory; `files/home/` turned into lifecycle `files` by `internal/assets/assets.go`, for the profile's kits as well |
 
 ## Sandboxes
