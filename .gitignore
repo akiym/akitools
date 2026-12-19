@@ -1,3 +1,5 @@
 /bin/
 # The private sbxwrap profile, kept beside the code it configures.
 /cmd/sbxwrap/profile/
+# Scripts and output for probes the agent has run on the host with sbx
+/tmp/
