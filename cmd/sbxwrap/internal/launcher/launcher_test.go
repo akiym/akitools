@@ -580,7 +580,12 @@ func TestProfileMountSkipsReadOnly(t *testing.T) {
 }
 
 func TestProfileMountResolvesSymlinks(t *testing.T) {
-	tmp := t.TempDir()
+	// ProfileDir is a real path by contract, and macOS hands out /var as a
+	// symlink.
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	profile := filepath.Join(tmp, "repo", "profile")
 	if err := os.MkdirAll(profile, 0o755); err != nil {
 		t.Fatal(err)
