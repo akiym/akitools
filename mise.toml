@@ -1,2 +1,2 @@
 [tools]
-"aqua:golangci-lint" = "2.14.0"
+"aqua:golangci-lint" = "2.16.0"
