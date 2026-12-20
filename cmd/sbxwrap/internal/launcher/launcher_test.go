@@ -607,7 +607,7 @@ func TestProfileMountNoProfile(t *testing.T) {
 }
 
 func TestRemoteControlScript(t *testing.T) {
-	rc := &RemoteControl{DropInDir: "/etc/x.d", Suspend: []string{"60-a.json", "70-b.json"}}
+	rc := &RemoteControl{DropInDir: "/etc/x.d", Suspend: []string{"60-a.json"}}
 	dir := t.TempDir()
 	live, aside := filepath.Join(dir, "x.d"), filepath.Join(dir, "x.d.suspended")
 	if err := os.MkdirAll(live, 0o755); err != nil {
@@ -618,12 +618,16 @@ func TestRemoteControlScript(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run := func(on bool) {
-		t.Helper()
+	try := func(rc *RemoteControl, on bool) (string, error) {
 		// The script is written for the sandbox, where it needs root; here
 		// sudo is a pass-through and the directory a temporary one.
 		script := "sudo() { \"$@\"; }\n" + strings.ReplaceAll(remoteControlScript(rc, on), "/etc/x.d", live)
-		if out, err := exec.Command("bash", "-c", script).CombinedOutput(); err != nil {
+		out, err := exec.Command("bash", "-c", script).CombinedOutput()
+		return string(out), err
+	}
+	run := func(on bool) {
+		t.Helper()
+		if out, err := try(rc, on); err != nil {
 			t.Fatalf("script failed: %v: %s", err, out)
 		}
 	}
@@ -641,7 +645,6 @@ func TestRemoteControlScript(t *testing.T) {
 		t.Fatalf("restoring with nothing set aside changed the drop-ins: %v", got)
 	}
 	run(true)
-	// 70-b.json is listed but absent: not an error.
 	if got := names(live); !slices.Equal(got, []string{"50-keep.json"}) {
 		t.Fatalf("live after suspend = %v", got)
 	}
@@ -655,6 +658,20 @@ func TestRemoteControlScript(t *testing.T) {
 	}
 	if got := names(aside); len(got) != 0 {
 		t.Fatalf("aside after restore = %v", got)
+	}
+
+	// A drop-in the sandbox does not have means the variable it was meant
+	// to carry is still in force from somewhere else.
+	missing := &RemoteControl{DropInDir: "/etc/x.d", Suspend: []string{"60-a.json", "70-b.json"}}
+	out, err := try(missing, true)
+	if err == nil {
+		t.Fatalf("suspending an absent drop-in succeeded: %s", out)
+	}
+	if !strings.Contains(out, "70-b.json") || strings.Contains(out, "60-a.json") || !strings.Contains(out, "--recreate") {
+		t.Errorf("output = %q, want it to name 70-b.json alone and --recreate", out)
+	}
+	if got := names(live); !slices.Equal(got, []string{"50-keep.json", "60-a.json"}) {
+		t.Errorf("a refused suspend moved drop-ins: live = %v", got)
 	}
 }
 

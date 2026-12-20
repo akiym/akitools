@@ -417,7 +417,9 @@ sbxwrap:
   tolerated from Claude Code 2.1.283 on), and a variable from a managed
   settings `env` block cannot be overridden for one session. So a profile
   that sets one puts it in a drop-in of its own, and sbxwrap moves that file
-  to `/etc/claude-code/managed-settings.d.suspended/`.
+  to `/etc/claude-code/managed-settings.d.suspended/`. A listed drop-in the
+  sandbox does not have stops the launch: the sandbox was created before the
+  kit that installs it, and needs one `--recreate`.
 
 A launch without the flag moves the drop-ins back. The switch is the
 sandbox's, not the session's: a second session attached to the same sandbox

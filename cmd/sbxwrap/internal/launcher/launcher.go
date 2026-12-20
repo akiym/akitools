@@ -416,7 +416,20 @@ done
 	for i, f := range rc.Suspend {
 		names[i] = sbx.ShellQuote(f)
 	}
+	// A listed drop-in that is in neither directory is one the sandbox was
+	// created without, so whatever it was split out to carry is still set
+	// by an older file and the agent would refuse Remote Control with
+	// nothing pointing here. Checked before any move, so a refusal leaves
+	// the sandbox as it was.
 	return fmt.Sprintf(`set -e
+missing=
+for f in %[3]s; do
+  [ -e %[1]s/"$f" ] || [ -L %[1]s/"$f" ] || [ -e %[2]s/"$f" ] || [ -L %[2]s/"$f" ] || missing="$missing $f"
+done
+if [ -n "$missing" ]; then
+  echo "not in "%[1]s":$missing; the sandbox predates the kit that installs it, launch once with --recreate" >&2
+  exit 1
+fi
 sudo mkdir -p %[2]s
 for f in %[3]s; do
   if [ -e %[1]s/"$f" ] || [ -L %[1]s/"$f" ]; then sudo mv -f %[1]s/"$f" %[2]s/"$f"; fi
