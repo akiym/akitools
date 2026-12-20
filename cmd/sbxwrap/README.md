@@ -412,9 +412,10 @@ sbxwrap:
   why sbxwrap reads it and leaves changing it to you.
 - sets aside the managed settings drop-ins the profile lists under
   `remote_control_suspend`. Claude Code refuses to start Remote Control
-  while `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` or
-  `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` is set (`DISABLE_TELEMETRY` alone is
-  tolerated from Claude Code 2.1.283 on), and a variable from a managed
+  while `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`,
+  `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` or `DISABLE_TELEMETRY` is set (it
+  needs feature-flag evaluation, which each of them turns off; the last one
+  seen on Claude Code 2.1.353), and a variable from a managed
   settings `env` block cannot be overridden for one session. So a profile
   that sets one puts it in a drop-in of its own, and sbxwrap moves that file
   to `/etc/claude-code/managed-settings.d.suspended/`. A listed drop-in the
