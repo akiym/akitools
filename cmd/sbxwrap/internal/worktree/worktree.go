@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -52,6 +54,21 @@ func mainWorktree(out []byte) (string, error) {
 		return "", errors.New("git worktree list: no worktree reported")
 	}
 	return path, nil
+}
+
+// branchName is stricter than git: what it admits is safe as an argument, as
+// a path below the worktrees directory, and to show to a person.
+var branchName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$`)
+
+// CheckBranch vets a branch name that comes from inside a sandbox.
+func CheckBranch(branch string) error {
+	if len(branch) > 100 || !branchName.MatchString(branch) || strings.Contains(branch, "..") ||
+		strings.HasSuffix(branch, ".") || slices.ContainsFunc(strings.Split(branch, "/"), func(part string) bool {
+		return strings.HasSuffix(part, ".lock")
+	}) {
+		return fmt.Errorf("not an acceptable branch name: %q", branch)
+	}
+	return nil
 }
 
 // Path is where branch's worktree lives: a sibling of the repository rather

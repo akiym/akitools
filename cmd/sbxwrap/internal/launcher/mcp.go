@@ -134,12 +134,12 @@ func allowOnce(sandbox, host string) error {
 		return err
 	}
 	if slices.ContainsFunc(rules, func(r netpolicy.Rule) bool { return !r.Deny() && r.Resource == host }) {
-		fmt.Fprintf(os.Stderr, "sbxwrap mcp: %s is already allowed for %s\n", host, sandbox)
+		fmt.Fprintf(os.Stderr, "sbxwrap: %s is already allowed for %s\n", host, sandbox)
 		return nil
 	}
 	if err := netpolicy.Allow(sandbox, []string{host}); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "sbxwrap mcp: allowed %s for %s\n", host, sandbox)
+	fmt.Fprintf(os.Stderr, "sbxwrap: allowed %s for %s\n", host, sandbox)
 	return nil
 }

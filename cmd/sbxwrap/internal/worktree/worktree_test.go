@@ -319,3 +319,16 @@ func TestEnsureCarriesIgnoredFilesIntoTheWorktree(t *testing.T) {
 		t.Errorf("ignored files did not come across: %v", err)
 	}
 }
+
+func TestCheckBranch(t *testing.T) {
+	for _, branch := range []string{"feat-x", "claude/fix_1.2", "a"} {
+		if err := CheckBranch(branch); err != nil {
+			t.Errorf("CheckBranch(%q) = %v", branch, err)
+		}
+	}
+	for _, branch := range []string{"", "-x", "--recreate", "a/../b", "..", "/a", "a/", "a//b", "a/-b", ".git", "a b", "a\n", "a.lock", "a.lock/b", "a.", "日本語", strings.Repeat("a", 101)} {
+		if CheckBranch(branch) == nil {
+			t.Errorf("CheckBranch(%q) should fail", branch)
+		}
+	}
+}

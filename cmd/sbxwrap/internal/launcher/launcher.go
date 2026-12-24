@@ -18,6 +18,7 @@ import (
 
 	"github.com/akiym/akitools/cmd/sbxwrap/internal/assets"
 	"github.com/akiym/akitools/cmd/sbxwrap/internal/carryover"
+	"github.com/akiym/akitools/cmd/sbxwrap/internal/huibridge"
 	"github.com/akiym/akitools/cmd/sbxwrap/internal/netpolicy"
 	"github.com/akiym/akitools/cmd/sbxwrap/internal/sbx"
 	"github.com/akiym/akitools/cmd/sbxwrap/internal/secret"
@@ -148,6 +149,19 @@ type Options struct {
 	// sandbox takes them too: `sbx run --env` applies on a re-attach.
 	Env []string
 
+	// Hui serves the hui bridge for this session, through which the agent
+	// can ask for workers in the workspace and in HuiAllow, the raw
+	// --hui-allow values.
+	Hui      bool
+	HuiAllow []string
+
+	// Existing refuses to launch where the agent was never launched before:
+	// the directory must be the primary workspace of one of its sandboxes.
+	// With Worktree that is asked of the repository, and the worktree's own
+	// sandbox may be created. hui starts workers with it, so that a sandbox
+	// removed while the person was deciding is not silently made anew.
+	Existing bool
+
 	// RemoteControl says this launch is for the agent's Remote Control.
 	// What Agent.RemoteControl lists is arranged before attaching, and
 	// undone by the next launch that leaves this unset.
@@ -181,6 +195,11 @@ func run(agent Agent, opts Options, args []string) (retErr error) {
 	if err != nil {
 		return err
 	}
+	if opts.Existing {
+		if err := requireExisting(agent.Name, workspace, opts.Worktree != ""); err != nil {
+			return err
+		}
+	}
 	// Captured before worktreeWorkspaces prepends the repository below: the
 	// "ignored" warning further down must fire only for workspaces the user
 	// actually asked for, not for the repo root the worktree machinery adds.
@@ -205,6 +224,16 @@ func run(agent Agent, opts Options, args []string) (retErr error) {
 		workspace = path
 		createDir = path
 		extra = worktreeWorkspaces(repoRoot, extra)
+	}
+
+	// A mistyped --hui-allow should stop the launch, not surface when the
+	// agent first asks.
+	var huiTargets []string
+	if opts.Hui {
+		huiTargets, err = resolveHuiTargets(workspace, opts.HuiAllow)
+		if err != nil {
+			return err
+		}
 	}
 
 	if mount, inside := ProfileMount(agent.ProfileDir, append([]string{workspace}, extra...)); inside {
@@ -296,6 +325,9 @@ func run(agent Agent, opts Options, args []string) (retErr error) {
 		}
 		name = ""
 	}
+	if name == "" && opts.Existing && opts.Worktree == "" {
+		return huibridge.NoSandboxError(agent.Name, workspace)
+	}
 	if name == "" {
 		if err := createSandbox(agent, root, createDir, extra); err != nil {
 			return err
@@ -356,9 +388,21 @@ func run(agent Agent, opts Options, args []string) (retErr error) {
 		background = background || serving
 	}
 
+	stopHui := func() {}
+	if opts.Hui {
+		stopHui, err = startHui(agent.Name, name, workspace, huiTargets)
+		if err != nil {
+			return err
+		}
+		background = true
+	}
+
 	argv := runArgv(name, opts.Env, args)
 	if background {
-		return runSbxChild(argv, func() { snapshotHosts(agent.Name, name, primary, false) })
+		return runSbxChild(argv, func() {
+			stopHui()
+			snapshotHosts(agent.Name, name, primary, false)
+		})
 	}
 	return execSbx(argv)
 }
@@ -995,6 +1039,7 @@ func runSbxChild(argv []string, done func()) error {
 	signal.Notify(sigc, syscall.SIGTERM, syscall.SIGHUP)
 
 	if err := cmd.Start(); err != nil {
+		done()
 		return err
 	}
 	go func() {

@@ -797,3 +797,46 @@ func TestOverlayTakesTheSuspendedDropInsFromTheProfile(t *testing.T) {
 		t.Errorf("the built-in definition was modified: %+v", builtin)
 	}
 }
+
+func TestSplitArgsHui(t *testing.T) {
+	flags, rest, err := splitArgs([]string{"--hui", "--hui-allow", "../web", "--hui-allow=../a,../b", "-c", "--", "--hui"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !flags.hui || !slices.Equal(flags.huiAllow, []string{"../web", "../a,../b"}) || flags.existing {
+		t.Errorf("flags = %+v", flags)
+	}
+	if want := []string{"-c", "--", "--hui"}; !slices.Equal(rest, want) {
+		t.Errorf("rest = %v, want %v", rest, want)
+	}
+	if _, _, err := splitArgs([]string{"--hui-allow"}); err == nil {
+		t.Error("splitArgs should fail when --hui-allow has no value")
+	}
+}
+
+func TestCheckFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{"--hui-allow", "../web"},
+		{"--hui", "--recreate"},
+		{"--hui", "--existing"},
+		{"--existing", "--recreate"},
+		{"--existing", "--workspaces", "../web"},
+	} {
+		flags, _, err := splitArgs(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if checkFlags(flags) == nil {
+			t.Errorf("checkFlags(%v) should fail", args)
+		}
+	}
+	for _, args := range [][]string{{}, {"--hui", "--hui-allow", "../web"}, {"--existing", "--worktree", "x"}, {"--recreate"}} {
+		flags, _, err := splitArgs(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := checkFlags(flags); err != nil {
+			t.Errorf("checkFlags(%v) = %v", args, err)
+		}
+	}
+}

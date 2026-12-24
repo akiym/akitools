@@ -214,7 +214,7 @@ func agentSpecs() []agentSpec {
 // everything after the agent name — including flags like --help — reaches the
 // agent untouched; the sbxwrap-owned flags are extracted by hand instead.
 func agentCommand(short string, agent launcher.Agent) *cobra.Command {
-	use := agent.Name + " [--worktree branch] [--workspaces dir[:ro],...] [--recreate] [--sync-dotfiles]"
+	use := agent.Name + " [--worktree branch] [--workspaces dir[:ro],...] [--recreate] [--sync-dotfiles] [--hui [--hui-allow dir,...]] [--existing]"
 	var resumeHelp string
 	if agent.ResumeArgs != nil {
 		use += " [-r [id]]"
@@ -269,7 +269,16 @@ through to the agent:
   --worktree branch           bind the sandbox to a git worktree for branch
                               instead of $PWD; the worktree is created beside
                               the repository if it does not exist, carrying
-                              untracked and ignored files across` + resumeHelp + noPromptHelp + remoteControlHelp,
+                              untracked and ignored files across
+  --hui                       let the agent ask hui, on the host, to start
+                              workers in this directory's worktrees; hui asks
+                              you about each one. Works in a hui pane only
+  --hui-allow dir[,dir]       with --hui, allow workers in these directories
+                              too (comma-separated, repeatable); each must
+                              already have a sandbox of its own
+  --existing                  refuse to launch where this agent has no sandbox
+                              yet; with --worktree, the repository must have
+                              one and the worktree's may be created` + resumeHelp + noPromptHelp + remoteControlHelp,
 		DisableFlagParsing: true,
 		Run: func(_ *cobra.Command, args []string) {
 			launch(agent, args)
@@ -358,6 +367,9 @@ func launch(agent launcher.Agent, args []string) {
 	if err != nil {
 		die(agent.Name, 2, err)
 	}
+	if err := checkFlags(flags); err != nil {
+		die(agent.Name, 2, err)
+	}
 	rest, err = agentArgs(agent, rest)
 	if err != nil {
 		die(agent.Name, 2, err)
@@ -381,6 +393,9 @@ func launch(agent launcher.Agent, args []string) {
 		Recreate:      flags.recreate,
 		SyncDotfiles:  flags.syncDotfiles,
 		Worktree:      flags.worktree,
+		Hui:           flags.hui,
+		HuiAllow:      flags.huiAllow,
+		Existing:      flags.existing,
 		Env:           tweak.Env,
 		RemoteControl: remoteControl,
 	}, rest)
@@ -421,6 +436,9 @@ type wrapFlags struct {
 	recreate     bool
 	syncDotfiles bool
 	worktree     string
+	hui          bool
+	huiAllow     []string
+	existing     bool
 	// noPromptSet tells an explicit empty value, which is an error, from
 	// the flag not being given.
 	noPrompt    string
@@ -456,6 +474,18 @@ func splitArgs(args []string) (flags wrapFlags, rest []string, err error) {
 			flags.worktree = args[i]
 		case strings.HasPrefix(arg, "--worktree="):
 			flags.worktree = strings.TrimPrefix(arg, "--worktree=")
+		case arg == "--hui":
+			flags.hui = true
+		case arg == "--hui-allow":
+			i++
+			if i == len(args) {
+				return wrapFlags{}, nil, errors.New("--hui-allow requires a value")
+			}
+			flags.huiAllow = append(flags.huiAllow, args[i])
+		case strings.HasPrefix(arg, "--hui-allow="):
+			flags.huiAllow = append(flags.huiAllow, strings.TrimPrefix(arg, "--hui-allow="))
+		case arg == "--existing":
+			flags.existing = true
 		case arg == "--no-prompt":
 			i++
 			if i == len(args) {
@@ -469,6 +499,22 @@ func splitArgs(args []string) (flags wrapFlags, rest []string, err error) {
 		}
 	}
 	return flags, rest, nil
+}
+
+// checkFlags refuses combinations in which one flag would silently undo or
+// ignore another.
+func checkFlags(flags wrapFlags) error {
+	switch {
+	case len(flags.huiAllow) > 0 && !flags.hui:
+		return errors.New("--hui-allow needs --hui")
+	case flags.hui && flags.recreate:
+		return errors.New("--recreate does not start a session; run --hui afterwards")
+	case flags.existing && (flags.recreate || len(flags.workspaces) > 0):
+		return errors.New("--existing cannot be combined with --recreate or --workspaces")
+	case flags.existing && flags.hui:
+		return errors.New("--existing cannot be combined with --hui")
+	}
+	return nil
 }
 
 // extractResume pulls -r/--resume out of args. The argument after a bare

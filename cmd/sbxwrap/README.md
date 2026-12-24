@@ -14,6 +14,8 @@ attach. Around that it adds what sbx leaves to the user:
   ([IDE integration](#ide-integration-jetbrains--vs-code));
 - sandboxes per branch ([`--worktree`](#per-branch-sandboxes---worktree)) and
   across repositories ([`--workspaces`](#multiple-workspaces));
+- a sandboxed agent that can ask [hui](https://github.com/akiym/hui) to start
+  further ones, each approved by you ([`--hui`](#starting-workers-through-hui---hui));
 - `exec`, `policy`, `mcp`, `secret` and `update` for the sandbox of the
   current directory, without looking up its name;
 - `du` and `backup` across all sandboxes: what each costs on disk, and the
@@ -126,6 +128,11 @@ it. Some of those decisions trade isolation for convenience:
   sbxwrap relays to the IDE plugin for the length of the session. The relay
   asks for a per-session token, but an agent in that sandbox can use whatever
   the plugin offers ([IDE integration](#ide-integration-jetbrains--vs-code)).
+- **`--hui` lets an agent ask for other agents.** The endpoint takes only that
+  one request, and hui asks you about each. A worker runs in the sandbox its
+  directory already has, with that sandbox's secrets and network rules, so
+  `--hui-allow ../web` lends the session what `web`'s sandbox may do
+  ([Starting workers through hui](#starting-workers-through-hui---hui)).
 - **The host's git identity is copied in.** `user.name` and `user.email` of
   the primary workspace are written into the sandbox
   ([Git identity](#git-identity)).
@@ -468,6 +475,60 @@ Nothing here removes a worktree. Clean up with `git worktree remove` and
 `sbx rm` when the branch is done, and the choice of what is safe to delete
 stays yours.
 
+## Starting workers through hui (`--hui`)
+
+In a pane of [hui](https://github.com/akiym/hui), `--hui` lets the agent ask
+for workers: further agents, each in a sandbox and a hui space of its own.
+
+```bash
+cd ~/src/api
+sbxwrap claude --hui --hui-allow ../web
+```
+
+Inside the sandbox the agent has a `hui` command:
+
+```bash
+hui targets                      # the directories it may use
+hui spawn --dir web --title "Fix login" --prompt-file task.md
+hui spawn --dir api --worktree fix-login --title "Fix login" --prompt-file -
+hui wait 1                       # wait again for an answer that took too long
+```
+
+This is a request, not a launch. hui shows the directory, the title and the
+whole prompt, and only when you approve does it run `sbxwrap claude
+--existing ... -- <prompt>` on the host. The agent is not told about `hui` by
+itself: mention it in the prompt or in `CLAUDE.md` (`hui --help` has the
+rest).
+
+What can be asked for is fixed at launch:
+
+- Workers start in the current directory or one named by `--hui-allow`
+  (comma-separated, repeatable), not below or beside them. An allowed
+  directory must already have a claude sandbox created from it, running or
+  stopped, or the launch fails.
+- `--worktree <branch>` runs the worker in that branch's worktree, as
+  [above](#per-branch-sandboxes---worktree). Only this can create a sandbox,
+  and hui says so when it asks. The directory must be the root of the
+  repository's main worktree.
+- The session's own directory needs `--worktree`: without it the worker would
+  share the session's sandbox and could make requests of its own. Workers get
+  no `hui` access.
+- There is no way to ask for another command, for sbxwrap flags or for mounts.
+  Workers are claude only for now.
+- One request waits for an answer at a time. It is withdrawn when the session
+  ends; workers already running stay.
+
+It needs `huictl` on the host's `PATH`. The launcher serves the endpoint on
+the first free port of 52591–52600 on the host's loopback for the length of
+the session, asks for a token written into the sandbox at launch, and allows
+the port for the sandbox (`localhost:<port>`) until the session ends. The log
+is `${XDG_STATE_HOME:-~/.local/state}/sbxwrap/hui-bridge/bridge-<port>.log`.
+Use one `--hui` session per sandbox: a second one replaces the first one's
+token.
+
+`--existing`, which hui passes, also works by hand: the launch fails where the
+agent has no sandbox yet instead of creating one.
+
 ## Multiple workspaces
 
 For work that spans repositories, `--workspaces` mounts more directories
@@ -546,6 +607,7 @@ internal/
   launcher/           Shared find-or-create-then-attach flow
   profile/            Loads and checks the profile (sbxwrap.toml)
   hook/               Runs the profile's hooks right before attaching
+  huibridge/          The endpoint behind --hui, and the sandbox's `hui` command
   idebridge/          Claude Code IDE bridge (lockfile discovery, in-process relay)
   netpolicy/          Persist manual per-sandbox network rules across recreates
   carryover/          Saves and restores the agent's home across --recreate
