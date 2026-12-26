@@ -88,6 +88,20 @@ of what sbxwrap relies on is observed behaviour rather than documented
    plus the built-in kits; a profile can name its own template image and add
    kits. Remaining arguments are passed through to the agent.
 
+   Creating asks first, since a launch from a subdirectory of a project that
+   already has a sandbox would otherwise build a second one unnoticed; the
+   prompt names such a sandbox when there is one:
+
+   ```
+   sbxwrap claude: no sandbox for /Users/you/repo/sub yet
+     claude-repo already covers a parent directory: /Users/you/repo
+   create a new sandbox here? [y/N]
+   ```
+
+   Anything but `y` creates nothing. The question is skipped when stdin is not
+   a terminal, and under [`--worktree`](#per-branch-sandboxes---worktree),
+   which finds the repository root from anywhere inside it.
+
    For codex and opencode, `-r [id]` / `--resume [id]` is translated into that
    agent's own way of resuming a session: `codex resume [id]`, or
    `opencode -c` (no id) / `opencode -s id`. For claude, `-r` is not touched

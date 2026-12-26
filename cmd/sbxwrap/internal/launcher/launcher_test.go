@@ -526,6 +526,85 @@ func TestConfirmRecreateShowsBothWorkspaceLists(t *testing.T) {
 	}
 }
 
+func TestConfirmCreate(t *testing.T) {
+	tests := []struct {
+		input string
+		want  bool
+	}{
+		{"y\n", true},
+		{"Y\n", true},
+		{"yes\n", true},
+		{"n\n", false},
+		{"\n", false},
+		{"", false},
+		{"maybe\n", false},
+	}
+	for _, tt := range tests {
+		t.Run(strconv.Quote(tt.input), func(t *testing.T) {
+			var out strings.Builder
+			got, err := confirmCreate(strings.NewReader(tt.input), &out, "claude", "/repo/sub", sbx.Sandbox{}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("confirmCreate(%q) = %v, want %v", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestConfirmCreatePrompt(t *testing.T) {
+	parent := sbx.Sandbox{Name: "claude-repo", Agent: "claude", Workspaces: []string{"/repo"}}
+
+	var with strings.Builder
+	if _, err := confirmCreate(strings.NewReader("n\n"), &with, "claude", "/repo/sub", parent, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"/repo/sub", "claude-repo", "parent directory: /repo\n", "[y/N]"} {
+		if !strings.Contains(with.String(), want) {
+			t.Errorf("prompt lacks %q:\n%s", want, with.String())
+		}
+	}
+
+	var without strings.Builder
+	if _, err := confirmCreate(strings.NewReader("n\n"), &without, "claude", "/repo/sub", sbx.Sandbox{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(without.String(), "parent directory") {
+		t.Errorf("prompt names a parent sandbox that does not exist:\n%s", without.String())
+	}
+}
+
+func TestParentSandbox(t *testing.T) {
+	sandboxes := []sbx.Sandbox{
+		{Name: "claude-top", Agent: "claude", Workspaces: []string{"/work"}},
+		{Name: "claude-repo", Agent: "claude", Workspaces: []string{"/work/repo"}},
+		{Name: "codex-repo", Agent: "codex", Workspaces: []string{"/work/repo/sub"}},
+		{Name: "claude-sibling", Agent: "claude", Workspaces: []string{"/work/repo-other"}},
+		{Name: "claude-mount", Agent: "claude", Workspaces: []string{"/elsewhere", "/work/repo/sub"}},
+		{Name: "claude-empty", Agent: "claude"},
+	}
+	tests := []struct {
+		name      string
+		workspace string
+		want      string
+	}{
+		{"nearest ancestor wins", "/work/repo/sub/dir", "claude-repo"},
+		{"direct parent", "/work/repo/sub", "claude-repo"},
+		{"sibling prefix is not a parent", "/work/repo-other-2", "claude-top"},
+		{"the workspace itself is not its parent", "/work", ""},
+		{"unrelated", "/tmp/x", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := parentSandbox(sandboxes, "claude", tt.workspace)
+			if ok != (tt.want != "") || got.Name != tt.want {
+				t.Errorf("parentSandbox(%q) = %q, %v; want %q", tt.workspace, got.Name, ok, tt.want)
+			}
+		})
+	}
+}
+
 func TestRunArgv(t *testing.T) {
 	tests := []struct {
 		name string

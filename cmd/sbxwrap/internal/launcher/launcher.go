@@ -212,13 +212,28 @@ func run(agent Agent, opts Options, args []string) (retErr error) {
 			agent.Name, agent.ProfileDir, mount)
 	}
 
-	sb, found, err := findSandbox(agent.Name, workspace)
+	sandboxes, err := sbx.List()
 	if err != nil {
 		return err
 	}
+	sb, found := SelectSandbox(sandboxes, agent.Name, workspace)
 	name, primary := "", ""
 	if found {
 		name, primary = sb.Name, sb.Workspaces[0]
+	}
+	// A launch from a subdirectory of a project that already has a sandbox
+	// would quietly build a second one. --worktree is exempt: it names its
+	// branch and resolves the repository root from anywhere inside it. With
+	// nobody at the terminal there is no slip to catch, so scripts go on.
+	if !found && opts.Worktree == "" && stdinIsTerminal() {
+		parent, hasParent := parentSandbox(sandboxes, agent.Name, workspace)
+		ok, err := confirmCreate(os.Stdin, os.Stderr, agent.Name, workspace, parent, hasParent)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("no sandbox created")
+		}
 	}
 	if opts.Recreate && len(args) > 0 {
 		fmt.Fprintf(os.Stderr, "sbxwrap %s: --recreate does not attach; ignoring the agent arguments: %s\n",
@@ -854,6 +869,47 @@ func confirmRecreate(in io.Reader, out io.Writer, agentName, name string, record
 	if err != nil {
 		return false, fmt.Errorf("asking: %w", err)
 	}
+	return readYes(in)
+}
+
+// parentSandbox returns the agent's sandbox created from the nearest
+// directory above workspace. Only primary workspaces count: a sandbox that
+// merely mounts an ancestor was made for some other directory.
+func parentSandbox(sandboxes []sbx.Sandbox, agentName, workspace string) (sbx.Sandbox, bool) {
+	var best sbx.Sandbox
+	found := false
+	for _, sb := range sandboxes {
+		if sb.Agent != agentName || len(sb.Workspaces) == 0 {
+			continue
+		}
+		rel, err := filepath.Rel(sb.Workspaces[0], workspace)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if !found || len(sb.Workspaces[0]) > len(best.Workspaces[0]) {
+			best, found = sb, true
+		}
+	}
+	return best, found
+}
+
+// confirmCreate asks on out whether to create a sandbox for workspace,
+// reading the answer from in. Only an explicit yes counts; EOF or an empty
+// line creates nothing.
+func confirmCreate(in io.Reader, out io.Writer, agentName, workspace string, parent sbx.Sandbox, hasParent bool) (bool, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "sbxwrap %s: no sandbox for %s yet\n", agentName, workspace)
+	if hasParent {
+		fmt.Fprintf(&b, "  %s already covers a parent directory: %s\n", parent.Name, parent.Workspaces[0])
+	}
+	b.WriteString("create a new sandbox here? [y/N] ")
+	if _, err := io.WriteString(out, b.String()); err != nil {
+		return false, fmt.Errorf("asking: %w", err)
+	}
+	return readYes(in)
+}
+
+func readYes(in io.Reader) (bool, error) {
 	line, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, fmt.Errorf("reading answer: %w", err)
