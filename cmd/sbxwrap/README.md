@@ -715,12 +715,14 @@ to sync, and it says so.
 ## Hooks
 
 A `[[hooks]]` entry brings a tool into the sandbox and sets it up without
-changing sbxwrap. Hooks run on every launch, right before attaching, after the
-IDE bridge, in the order they are written. `--recreate` does not attach, so no
-hook runs then. Each hook does two things:
+changing sbxwrap. Hooks run on every launch, right before attaching, in the
+order they are written. The launcher's own preparations (the IDE bridge among
+them) run at the same time, so a hook must not count on those being done.
+`--recreate` does not attach, so no hook runs then. Each hook does two things,
+in a single `sbx exec`:
 
-1. For each `copy` entry: create the parent directory of `to` in the sandbox,
-   `sbx cp` `from` in, and `chmod` it to `mode`.
+1. Put every `copy` entry's `from` at `to` in the sandbox with its `mode`,
+   creating missing parent directories and replacing a file already there.
 2. If `run` is set, run it in the sandbox as a bash script.
 
 - `from` is relative to the profile. An absolute path is refused, and so is

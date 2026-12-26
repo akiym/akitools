@@ -1,13 +1,16 @@
 package launcher
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/akiym/akitools/cmd/sbxwrap/internal/sbx"
 )
@@ -764,5 +767,71 @@ func TestRemoteControlSettingOff(t *testing.T) {
 		if got := remoteControlSettingOff([]byte(out)); got != want {
 			t.Errorf("remoteControlSettingOff(%q) = %v, want %v", out, got, want)
 		}
+	}
+}
+
+// allStarted makes a step that returns only once n steps are running, so a
+// prepareAttach that ran them in turn would never get past the first.
+func allStarted(t *testing.T, n int) func() {
+	t.Helper()
+	var started sync.WaitGroup
+	started.Add(n)
+	done := make(chan struct{})
+	go func() { started.Wait(); close(done) }()
+	return func() {
+		started.Done()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("the steps did not run at the same time")
+		}
+	}
+}
+
+func TestPrepareAttachRunsStepsConcurrently(t *testing.T) {
+	wait := allStarted(t, 4)
+	preRun := func(serving bool) func(string, string) (bool, error) {
+		return func(sandbox, workspace string) (bool, error) {
+			if sandbox != "sb" || workspace != "/w" {
+				t.Errorf("preRun(%q, %q), want (sb, /w)", sandbox, workspace)
+			}
+			wait()
+			return serving, nil
+		}
+	}
+	background, err := prepareAttach(attachSteps{
+		snapshot:      wait,
+		remoteControl: func() error { wait(); return nil },
+		preRun:        []func(string, string) (bool, error){preRun(false), preRun(true)},
+	}, "claude", "sb", "/w")
+	if err != nil || !background {
+		t.Errorf("got (%v, %v), want (true, nil)", background, err)
+	}
+}
+
+func TestPrepareAttachWithoutSnapshot(t *testing.T) {
+	background, err := prepareAttach(attachSteps{
+		remoteControl: func() error { return nil },
+	}, "codex", "sb", "/w")
+	if err != nil || background {
+		t.Errorf("got (%v, %v), want (false, nil)", background, err)
+	}
+}
+
+func TestPrepareAttachFailsOnlyOnRemoteControl(t *testing.T) {
+	failing := func(string, string) (bool, error) { return true, errors.New("hook broke") }
+	background, err := prepareAttach(attachSteps{
+		remoteControl: func() error { return nil },
+		preRun:        []func(string, string) (bool, error){failing},
+	}, "claude", "sb", "/w")
+	if err != nil || !background {
+		t.Errorf("a failed pre-run gave (%v, %v), want (true, nil)", background, err)
+	}
+
+	rcErr := errors.New("remote control broke")
+	if _, err := prepareAttach(attachSteps{
+		remoteControl: func() error { return rcErr },
+	}, "claude", "sb", "/w"); !errors.Is(err, rcErr) {
+		t.Errorf("err = %v, want the remote control failure", err)
 	}
 }

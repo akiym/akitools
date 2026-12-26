@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -80,10 +81,11 @@ type Agent struct {
 	CarryOver        []string
 	CarryOverExclude []string
 
-	// PreRun hooks run in order once the sandbox exists, right before
-	// attaching. Each reports whether it left background work serving from
-	// this process; if any did, attaching goes through a child process
-	// instead of exec. Failures are reported but never block the launch.
+	// PreRun hooks run once the sandbox exists, right before attaching, all
+	// at the same time: one must not depend on another having run. Each
+	// reports whether it left background work serving from this process; if
+	// any did, attaching goes through a child process instead of exec.
+	// Failures are reported but never block the launch.
 	PreRun []func(sandboxName, workspace string) (background bool, err error)
 }
 
@@ -311,6 +313,7 @@ func run(agent Agent, opts Options, args []string) (retErr error) {
 		}
 		name = ""
 	}
+	var steps attachSteps
 	if name == "" {
 		if err := createSandbox(agent, root, createDir, extra); err != nil {
 			return err
@@ -350,7 +353,7 @@ func run(agent Agent, opts Options, args []string) (retErr error) {
 			updateAgent(agent, name)
 			syncGitIdentity(agent.Name, name, workspace)
 		}
-		snapshotHosts(agent.Name, name, primary, false)
+		steps.snapshot = func() { snapshotHosts(agent.Name, name, primary, false) }
 		if opts.SyncDotfiles {
 			if err := syncDotfiles(agent, name); err != nil {
 				return err
@@ -358,17 +361,11 @@ func run(agent Agent, opts Options, args []string) (retErr error) {
 		}
 	}
 
-	if err := applyRemoteControl(agent, name, opts.RemoteControl); err != nil {
+	steps.remoteControl = func() error { return applyRemoteControl(agent, name, opts.RemoteControl) }
+	steps.preRun = agent.PreRun
+	background, err := prepareAttach(steps, agent.Name, name, workspace)
+	if err != nil {
 		return err
-	}
-
-	background := false
-	for _, preRun := range agent.PreRun {
-		serving, preErr := preRun(name, workspace)
-		if preErr != nil {
-			fmt.Fprintf(os.Stderr, "sbxwrap %s: %v\n", agent.Name, preErr)
-		}
-		background = background || serving
 	}
 
 	argv := runArgv(name, opts.Env, args)
@@ -376,6 +373,46 @@ func run(agent Agent, opts Options, args []string) (retErr error) {
 		return runSbxChild(argv, func() { snapshotHosts(agent.Name, name, primary, false) })
 	}
 	return execSbx(argv)
+}
+
+// attachSteps is what stands between having a sandbox and attaching to it.
+// snapshot is nil for a sandbox created by this launch, whose manual rules
+// are the ones just replayed from the store.
+type attachSteps struct {
+	snapshot      func()
+	remoteControl func() error
+	preRun        []func(sandboxName, workspace string) (background bool, err error)
+}
+
+// prepareAttach runs the steps at once rather than in turn: each is an sbx
+// call or more, a few hundred milliseconds apiece that sbx serves just as
+// fast side by side. It reports whether a pre-run hook left background work
+// serving. Their failures are warned about in the hooks' own order; only
+// remoteControl's fails the launch.
+func prepareAttach(steps attachSteps, agentName, sandbox, workspace string) (background bool, err error) {
+	var wg sync.WaitGroup
+	if steps.snapshot != nil {
+		wg.Go(steps.snapshot)
+	}
+	var rcErr error
+	wg.Go(func() { rcErr = steps.remoteControl() })
+	type result struct {
+		serving bool
+		err     error
+	}
+	results := make([]result, len(steps.preRun))
+	for i, preRun := range steps.preRun {
+		wg.Go(func() { results[i].serving, results[i].err = preRun(sandbox, workspace) })
+	}
+	wg.Wait()
+
+	for _, r := range results {
+		if r.err != nil {
+			fmt.Fprintf(os.Stderr, "sbxwrap %s: %v\n", agentName, r.err)
+		}
+		background = background || r.serving
+	}
+	return background, rcErr
 }
 
 // applyRemoteControl brings the sandbox in line with whether this launch is

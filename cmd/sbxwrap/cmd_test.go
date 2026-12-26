@@ -736,15 +736,15 @@ func TestOverlayLeavesAgentsTheProfileOmits(t *testing.T) {
 	}
 }
 
-func TestOverlayAppendsHooksAfterCorePreRun(t *testing.T) {
+func TestOverlayAppendsHooksAsOnePreRun(t *testing.T) {
 	core := func(string, string) (bool, error) { return false, nil }
 	agent := launcher.Agent{Name: "claude", PreRun: []func(string, string) (bool, error){core}}
 	p := &profile.Profile{Dir: "/p", Hooks: []profile.Hook{{Name: "a"}, {Name: "b"}}}
 
 	got := overlay(agent, p)
 
-	if len(got.PreRun) != 3 {
-		t.Fatalf("len(PreRun) = %d, want 3", len(got.PreRun))
+	if len(got.PreRun) != 2 {
+		t.Fatalf("len(PreRun) = %d, want 2", len(got.PreRun))
 	}
 	if len(agent.PreRun) != 1 {
 		t.Errorf("input PreRun mutated: len %d", len(agent.PreRun))
