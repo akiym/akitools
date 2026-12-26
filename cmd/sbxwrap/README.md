@@ -16,8 +16,9 @@ attach. Around that it adds what sbx leaves to the user:
   across repositories ([`--workspaces`](#multiple-workspaces));
 - `exec`, `policy`, `mcp`, `secret` and `update` for the sandbox of the
   current directory, without looking up its name;
-- `du` and `backup` across all sandboxes: what each costs on disk, and the
-  agents' logs saved before a sandbox is removed.
+- `du`, `top` and `backup` across all sandboxes: what each costs on disk,
+  what is using CPU inside them, and the agents' logs saved before a sandbox
+  is removed.
 
 Template images, extra kits and setup hooks are not built in: they come from a
 [profile](#profile), a directory read at run time, and sbxwrap works without
@@ -345,6 +346,33 @@ volumes in separate tables (85 volume rows for 29 sandboxes on one host);
 `sbxwrap du` adds each sandbox's volumes to its row, matching them by name.
 See `docs/sbx.md` for the output this reads.
 
+## CPU usage inside the sandboxes (`sbxwrap top`)
+
+On the host the load of every sandbox shows up as one VM process. `sbxwrap
+top` asks each running sandbox what is busy inside it:
+
+```console
+$ sbxwrap top
+SANDBOX           %CPU
+claude-website   181.3
+claude-api         2.0
+
+SANDBOX             PID    %CPU      RES  COMMAND
+claude-website     4211   179.3   812.4M  node node_modules/.bin/next dev
+claude-website      141     2.0   301.2M  claude --dangerously-skip-permissions
+claude-api          141     2.0   293.0M  claude --dangerously-skip-permissions
+```
+
+- `%CPU` is measured over one second and counts one core as 100, so a
+  sandbox's total can exceed 100. It is the sum over the sandbox's
+  processes; load that no process accounts for (the VM's file sharing, the
+  proxy) is not in it.
+- Only running sandboxes are asked — an `sbx exec` would start a stopped
+  one — and they are asked at once, so it takes about two seconds however
+  many there are.
+- `-n` sets how many processes are listed (20 by default, `0` for every one
+  that used any CPU); `--no-trunc` keeps long command lines whole.
+
 ## Backing up agent logs (`sbxwrap backup`)
 
 Removing a sandbox takes the agent's conversation logs with it. `sbxwrap
@@ -557,7 +585,7 @@ make test      # go test -race ./...
 
 ```
 cmd.go                The agent subcommands, exec, policy, mcp, secret, update
-du.go, backup.go, templates.go, profilecmd.go
+du.go, top.go, backup.go, templates.go, profilecmd.go
 internal/
   assets/             Embeds the built-in kits and materialises them, with
                       the profile's, for `sbx create --kit`
@@ -600,7 +628,7 @@ prints a notice saying so on stderr; a default location with nothing there
 stays silent. A path that exists but is not a directory is an error. A
 directory without a readable, valid `sbxwrap.toml` is an error, but only for
 the agent subcommands, `templates` and `profile check`: `exec`, `policy`,
-`mcp`, `secret`, `update`, `du` and `backup` never read the profile.
+`mcp`, `secret`, `update`, `du`, `top` and `backup` never read the profile.
 
 ```
 <profile>/

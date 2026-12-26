@@ -42,6 +42,7 @@ func init() {
 	Cmd.AddCommand(secretCommand())
 	Cmd.AddCommand(updateCommand())
 	Cmd.AddCommand(duCommand())
+	Cmd.AddCommand(topCommand())
 	Cmd.AddCommand(backupCommand())
 	Cmd.AddCommand(templatesCommand())
 	Cmd.AddCommand(profileCommand())
