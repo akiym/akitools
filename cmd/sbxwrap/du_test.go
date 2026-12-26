@@ -1,6 +1,7 @@
 package sbxwrap
 
 import (
+	"encoding/json/v2"
 	"strings"
 	"testing"
 
@@ -33,7 +34,7 @@ const dfSample = `{
 
 func TestDuRows(t *testing.T) {
 	var df diskUsage
-	if err := sbx.DecodeJSON([]byte(dfSample), &df); err != nil {
+	if err := json.Unmarshal([]byte(dfSample), &df); err != nil {
 		t.Fatal(err)
 	}
 	list := []sbx.Sandbox{

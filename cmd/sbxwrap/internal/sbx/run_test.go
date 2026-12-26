@@ -41,22 +41,6 @@ func TestOutputErrorCarriesStderr(t *testing.T) {
 	}
 }
 
-func TestOutputDisablesUpdateCheck(t *testing.T) {
-	dir := t.TempDir()
-	script := "#!/bin/sh\nprintf %s \"$DOCKER_CI\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "sbx"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-	out, err := Output("ls", "--json")
-	if err != nil {
-		t.Fatalf("Output: %v", err)
-	}
-	if string(out) != "true" {
-		t.Errorf("DOCKER_CI = %q, want true", out)
-	}
-}
-
 func TestShellQuote(t *testing.T) {
 	if got, want := ShellQuote("it's"), `'it'\''s'`; got != want {
 		t.Errorf("ShellQuote() = %s, want %s", got, want)

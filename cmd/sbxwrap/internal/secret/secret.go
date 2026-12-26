@@ -6,6 +6,7 @@
 package secret
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -176,7 +177,7 @@ func parseRegistered(out []byte, sandbox string) ([]Spec, error) {
 			Name  string `json:"name"`
 		} `json:"secrets"`
 	}
-	if err := sbx.DecodeJSON(out, &list); err != nil {
+	if err := json.Unmarshal(out, &list); err != nil {
 		return nil, fmt.Errorf("sbx secret ls: %w", err)
 	}
 	var specs []Spec

@@ -2,6 +2,7 @@ package sbxwrap
 
 import (
 	"cmp"
+	"encoding/json/v2"
 	"fmt"
 	"slices"
 	"strings"
@@ -34,7 +35,7 @@ No sandbox is started, but the sbx daemon has to be running.`,
 				die("du", 2, err)
 			}
 			var df diskUsage
-			if err := sbx.DecodeJSON(out, &df); err != nil {
+			if err := json.Unmarshal(out, &df); err != nil {
 				die("du", 2, fmt.Errorf("sbx df: %w", err))
 			}
 			list, err := sbx.List()

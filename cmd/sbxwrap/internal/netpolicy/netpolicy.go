@@ -88,7 +88,7 @@ func parseRules(out []byte, sandbox string) ([]Rule, []string, error) {
 			Actions      []string `json:"actions"`
 		} `json:"rules"`
 	}
-	if err := sbx.DecodeJSON(out, &list); err != nil {
+	if err := json.Unmarshal(out, &list); err != nil {
 		return nil, nil, fmt.Errorf("sbx policy ls %s: %w", sandbox, err)
 	}
 	type key struct{ decision, resource string }

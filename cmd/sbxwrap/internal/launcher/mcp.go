@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net"
@@ -22,7 +23,7 @@ type mcpServer struct {
 
 func parseMcpServer(out []byte) (mcpServer, error) {
 	var server mcpServer
-	if err := sbx.DecodeJSON(out, &server); err != nil {
+	if err := json.Unmarshal(out, &server); err != nil {
 		return mcpServer{}, fmt.Errorf("sbx mcp inspect: %w", err)
 	}
 	return server, nil

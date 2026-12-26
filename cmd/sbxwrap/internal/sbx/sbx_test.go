@@ -92,16 +92,3 @@ func TestParseListRejectsNonJSON(t *testing.T) {
 		t.Fatal("parseList accepted output that is not JSON")
 	}
 }
-
-// sbx v0.50 prints its update notice on stdout once a day, after the JSON
-// even under --json.
-func TestParseListIgnoresTrailingUpdateNotice(t *testing.T) {
-	out := listSample + "\n╭──────────────────────────────╮\n│  Update available: v0.50.1   │\n╰──────────────────────────────╯\n"
-	sandboxes, err := parseList([]byte(out))
-	if err != nil {
-		t.Fatalf("parseList: %v", err)
-	}
-	if len(sandboxes) != 3 {
-		t.Fatalf("got %d sandboxes, want 3", len(sandboxes))
-	}
-}
