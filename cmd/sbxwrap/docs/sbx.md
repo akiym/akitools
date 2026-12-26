@@ -78,7 +78,7 @@ section names flags, it is the ones this repository uses, not the full set.
 | `internal/launcher/launcher.go` (before attaching) | sbx serving concurrent calls against one sandbox: on v0.57.0 every `sbx ls`/`policy ls`/`exec`/`cp` took 0.25–0.4s, four `sbx exec` in a row 1.4s and at once 0.5s, which is why the network rule snapshot, the Remote Control step and the pre-run hooks run side by side |
 | `internal/templates/templates.go` | `sbx template load` |
 | `du.go` | `sbx df --format json` shape (`containers[].{name,state,size}`, `volumes[].{name,size}`, `summaries[].{type,size}`) and the kit volume naming `sandbox-plugin-<sandbox>-<agent>-<hash>`. See "Disk usage" below |
-| `backup.go`, `internal/backup/` | `sbx rm --force <name>`; the containerd root at `~/Library/Application Support/com.docker.sandboxes/sandboxes/sandboxd/containerd/root` (macOS) with kit volumes as ext4 images `com.docker.volume.driver.v1.block/images/sandbox-plugin-<sandbox>-claude-<hash>.img` and each container's writable layer as `io.containerd.snapshotter.v1.erofs/snapshots/<N>/rwlayer.img` (ext4, the home under `/upper/home/agent`, flushed on stop) |
+| `backup.go`, `internal/backup/` | `sbx rm --force <name>`; the containerd root at `~/Library/Application Support/com.docker.sandboxes/sandboxes/sandboxd/containerd/root` (macOS) with kit volumes as ext4 images `com.docker.volume.driver.v1.block/images/sandbox-plugin-<sandbox>-claude-<hash>.img` (only for a sandbox from before the v3 kits, see "Disk usage") and each container's writable layer as `io.containerd.snapshotter.v1.erofs/snapshots/<N>/rwlayer.img` (ext4, the home under `/upper/home/agent` — `~/.claude/projects` included when the sandbox has no kit volumes — flushed on stop) |
 | `internal/assets/kits/*/spec.yaml`, `profile/kits/*/spec.yaml` | kit schema v3 (since v0.51): `capabilities` with `network-policy@1` and `lifecycle@1` (install/startup hooks, `files`); `requires: ["<agent>"]`; the kit name taken from its directory; `files/home/` turned into lifecycle `files` by `internal/assets/assets.go`, for the profile's kits as well |
 
 ## Sandboxes
@@ -161,6 +161,12 @@ Observed on v0.54.0 (macOS); `sbx df` arrived in v0.53.
   `sandbox-plugin-<sandbox>-<agent>-<12 hex>`, with `<agent>` the `agent`
   field of `sbx ls`. The hash is per mount point, not per sandbox — the five
   claude volumes carry the same five hashes on every sandbox.
+- **A sandbox created on the v3 kits has no kit volumes.** On v0.57.0, of 39
+  sandboxes only the 12 created before 2026-11-18 (the move to v0.51) had
+  the five claude volumes; every later one reported `local_volumes: 0`, and
+  inside one `~/.claude/projects` sat on the root overlay with nothing
+  mounted under `~/.claude`. `sbx volume ls`, which lists volumes retained
+  after `sbx rm` (since v0.56), was empty.
 - Per-image `size` includes shared layers (`shared_size` + `unique_size`),
   so only the `Images` summary is a total.
 - The help says unavailable measurements "show as unknown"; how that looks
@@ -599,11 +605,13 @@ Confirmed the hard way, and the least obvious thing here:
   almost certainly harmless, since codex and opencode don't read
   `~/.claude/skills`, but worth knowing if that ever stops being true. (The
   v0.47 docs mount the store for codex at `~/.agents/skills` instead.)
-- Several sibling paths are separate volumes rather than the shared store:
-  `~/.claude/{projects,sessions,todos,shell-snapshots,statsig}` each mount an
-  ext4 device. Those volumes go with the sandbox on `sbx rm`, so `--recreate`
-  carries them over through `internal/carryover` together with the rest of
-  `~/.claude`.
+- Several sibling paths were separate volumes rather than the shared store:
+  `~/.claude/{projects,sessions,todos,shell-snapshots,statsig}` each mounted
+  an ext4 device. A sandbox created on the v3 kits keeps them in the root
+  layer instead (see "Disk usage"). Either way they go with the sandbox on
+  `sbx rm` — whether a pre-v3 sandbox's volumes are retained since v0.56 was
+  not observed — so `--recreate` carries them over through
+  `internal/carryover` together with the rest of `~/.claude`.
 
 ## Templates
 
