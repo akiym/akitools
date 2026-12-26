@@ -34,9 +34,12 @@ of what sbxwrap relies on is observed behaviour rather than documented
 ## Requirements
 
 - `sbx` >= 0.53.0, for the `sbx df` behind `sbxwrap du` (last used with
-  0.55.0). The kits are schema v3, and from 0.51 on sbx resolves
+  0.57.0). The kits are schema v3, and from 0.51 on sbx resolves
   `claude`, `codex` and `opencode` to published v3 kits
   (`docker.io/sbx/<agent>`), which cannot be combined with v1/v2 kits
+- sbxwrap does not opt out of sbx's usage analytics for you: 0.57 retired
+  the `SBX_NO_TELEMETRY` variable it used to set. Save the opt-out once with
+  `sbx settings set telemetry.disabled true` and `sbx daemon restart`
 - Go >= 1.27, to build
 - Docker, only to build a profile's template images (`sbxwrap templates`)
 - Optional: [ghtkn](https://github.com/suzuki-shunsuke/ghtkn) or the 1Password

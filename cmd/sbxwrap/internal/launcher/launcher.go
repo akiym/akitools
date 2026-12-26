@@ -166,9 +166,6 @@ func Main(agent Agent, opts Options, args []string) {
 }
 
 func run(agent Agent, opts Options, args []string) (retErr error) {
-	if err := os.Setenv("SBX_NO_TELEMETRY", "1"); err != nil {
-		return err
-	}
 	// Herdr reads HERDR_AGENT off the foreground wrapper process to pick the
 	// agent's screen manifest; inside the sandbox it would be invisible.
 	if err := os.Setenv("HERDR_AGENT", agent.Name); err != nil {

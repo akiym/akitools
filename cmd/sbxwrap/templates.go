@@ -29,7 +29,6 @@ func templatesCommand() *cobra.Command {
 				fmt.Fprintln(os.Stderr, "sbxwrap templates: the profile defines no templates; nothing to build")
 				return
 			}
-			check("templates", os.Setenv("SBX_NO_TELEMETRY", "1"))
 			warnWritableProfile(p.Dir)
 			for _, t := range p.Templates {
 				resolved, err := p.Build(t)
