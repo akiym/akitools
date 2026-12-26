@@ -26,17 +26,20 @@ import (
 //	    per-sandbox Claude Code block volumes (ext4, written live). Only the
 //	    projects volume has '-<encoded-cwd>' dirs at its root; the sibling
 //	    sessions/todos/statsig/shell-snapshots volumes stay empty there.
+//	    Only sandboxes created before the v3 kits (sbx 0.51) have them.
 //	io.containerd.snapshotter.v1.erofs/snapshots/<N>/rwlayer.img
-//	    per-container writable overlay layer (ext4) holding Codex sessions and
-//	    the opencode db under /upper/home/agent/..., flushed on stop/destroy.
+//	    per-container writable overlay layer (ext4) holding Codex sessions,
+//	    the opencode db and, in a sandbox without the volumes above, Claude
+//	    Code's projects under /upper/home/agent/..., flushed on stop/destroy.
 //	    Snapshot numbers cannot be attributed to a sandbox without parsing
 //	    containerd's bolt metadata, so every snapshot is scanned instead.
 const (
 	volumeImagesRel = "com.docker.volume.driver.v1.block/images"
 	snapshotsRel    = "io.containerd.snapshotter.v1.erofs/snapshots"
 
-	codexSessionsInner = "upper/home/agent/.codex/sessions"
-	opencodeDBInner    = "upper/home/agent/.local/share/opencode/opencode.db"
+	claudeProjectsInner = "upper/home/agent/.claude/projects"
+	codexSessionsInner  = "upper/home/agent/.codex/sessions"
+	opencodeDBInner     = "upper/home/agent/.local/share/opencode/opencode.db"
 )
 
 // printFiles lists freshly copied files relative to the backup root.
@@ -109,7 +112,8 @@ func readFile(fsys fs.FS, p string) ([]byte, error) {
 	return buf, nil
 }
 
-// Snapshots extracts Codex sessions and opencode databases from every
+// Snapshots extracts Claude Code projects, Codex sessions and opencode
+// databases from every
 // snapshot's rwlayer.img into the backup root, returning the number of files
 // saved. It covers every sandbox at once: a snapshot cannot be attributed to
 // one.
@@ -157,11 +161,16 @@ func backupSnapshot(img, root string) (n int, err error) {
 		return 0, err
 	}
 	defer ext4.Close()
-	files, err := copyTree(ext4.fsys, codexSessionsInner, filepath.Join(root, "codex", "sessions"))
-	printFiles(root, files)
-	n = len(files)
-	if err != nil {
-		return n, err
+	for _, tree := range []struct{ src, dst string }{
+		{claudeProjectsInner, filepath.Join(root, "claude", "projects")},
+		{codexSessionsInner, filepath.Join(root, "codex", "sessions")},
+	} {
+		files, err := copyTree(ext4.fsys, tree.src, tree.dst)
+		printFiles(root, files)
+		n += len(files)
+		if err != nil {
+			return n, err
+		}
 	}
 	saved, err := backupOpencodeDB(ext4.fsys, root)
 	printFiles(root, saved)

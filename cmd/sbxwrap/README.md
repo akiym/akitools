@@ -363,15 +363,17 @@ Do you want to continue? [y/N]:
 - Without arguments it takes every stopped sandbox, not only the current
   directory's; `sbxwrap backup <sandbox>...` names them instead.
 - `--keep` backs up without offering the removal. `--all` includes running
-  sandboxes, which are backed up but never removed; their codex and opencode
-  logs may be stale, as those reach the disk image when the sandbox stops.
+  sandboxes, which are backed up but never removed; logs kept in their root
+  layer may be stale, as those reach the disk image when the sandbox stops.
 - Saved are Claude Code's `~/.claude/projects`, Codex's `~/.codex/sessions`
   and the opencode database, under `claude/`, `codex/` and `opencode/` of
   `$XDG_DATA_HOME/akitools/sbx-backup` (`~/.local/share/...` by default).
   Files are merged into what earlier runs saved and are readable by the
   owner only: they hold whatever the sessions touched.
-- Codex and opencode logs cannot be attributed to a sandbox, so they are
-  saved for all sandboxes on every run.
+- Logs kept in a sandbox's root layer cannot be attributed to a sandbox, so
+  they are saved for all sandboxes on every run: Codex's, opencode's, and
+  Claude Code's too unless the sandbox predates sbx 0.51, which gave each
+  sandbox a volume for them.
 - Nothing is started: the logs are read from the sandboxes' ext4 images on
   the host. This reads sbx's storage under `~/Library/Application Support`
   and so works on macOS only.

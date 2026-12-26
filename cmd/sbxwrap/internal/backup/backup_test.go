@@ -135,8 +135,14 @@ func TestBackupSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 3 {
-		t.Errorf("saved %d files, want 3 (rollout, db, wal)", n)
+	if n != 4 {
+		t.Errorf("saved %d files, want 4 (claude session, rollout, db, wal)", n)
+	}
+
+	session := filepath.Join(root, "claude", "projects", "-Users-akiym-newproj",
+		"22222222-0000-0000-0000-000000000000.jsonl")
+	if _, err := os.ReadFile(session); err != nil {
+		t.Errorf("a Claude session kept in the root layer must be backed up: %v", err)
 	}
 
 	rollout := filepath.Join(root, "codex", "sessions", "2026", "07", "25",

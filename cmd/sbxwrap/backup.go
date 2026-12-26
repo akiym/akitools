@@ -27,8 +27,9 @@ Without arguments every stopped sandbox is backed up, not only the current
 directory's. The logs are read straight from the sandboxes' disk images on
 the host, so no sandbox is started.
 
-Codex and opencode logs cannot be told apart by sandbox and are always
-backed up for all of them.`,
+Logs kept in a sandbox's root layer cannot be told apart by sandbox and are
+always backed up for all of them: codex's, opencode's, and claude's unless
+the sandbox predates sbx 0.51 and holds them in a volume of its own.`,
 		Run: func(_ *cobra.Command, args []string) {
 			list, err := sbx.List()
 			if err != nil {
@@ -55,7 +56,7 @@ backed up for all of them.`,
 
 			for _, s := range targets {
 				if isRunning(s) {
-					fmt.Printf("note: %s is running; codex/opencode logs may be stale\n", s.Name)
+					fmt.Printf("note: %s is running; logs kept in its root layer may be stale\n", s.Name)
 				}
 			}
 
@@ -94,7 +95,7 @@ backed up for all of them.`,
 
 // backupTargets picks the sandboxes to back up: the named ones, or every
 // stopped one. A running sandbox is refused unless all is set, because its
-// codex/opencode logs reach the disk image only when it stops.
+// root layer reaches the disk image only when it stops.
 func backupTargets(list []sbx.Sandbox, names []string, all bool) ([]sbx.Sandbox, error) {
 	if len(names) == 0 {
 		var targets []sbx.Sandbox
